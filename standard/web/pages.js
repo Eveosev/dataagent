@@ -173,23 +173,22 @@ export function board(items, index) {
 }
 
 export function platform(p) {
-  return `<div class="da-page">${pageTitle('能力与版本', '当前应用使用的本地组件及运行状态')}
-    <div class="da-stack">${box(
-      'DataAgent',
-      table(
-        ['组件', '版本或状态', '职责'],
+  return `<div class="da-stack">${box(
+    'DataAgent',
+    table(
+      ['组件', '版本或状态', '职责'],
+      [
+        ['Studio UI', 'local/studio-ui ' + p.studio, '导航、搜索、工作区和抽屉'],
+        ['FDE Harness', p.fde || '未安装', '观测字段清单、核验证据与采用知识'],
+        ['Mint Host', p.mint, '加载并执行四个只读插件'],
         [
-          ['Studio UI', 'local/studio-ui ' + p.studio, '导航、搜索、工作区和抽屉'],
-          ['FDE Harness', p.fde || '未安装', '观测字段清单、核验证据与采用知识'],
-          ['Mint Host', p.mint, '加载并执行四个只读插件'],
-          [
-            'AgentCPM 模型',
-            p.model ? '可选用，需手动核对' : '未配置，使用本地问数',
-            '根据问题与字段结构提出计划',
-          ],
+          'AgentCPM 模型',
+          p.model ? p.model_name + ' · 使用前需核对计划' : '未配置，使用本地问数',
+          '根据问题与字段结构提出计划',
         ],
-      ),
-    )}
+      ],
+    ),
+  )}
     ${box(
       '可独立复用的插件',
       table(
@@ -203,6 +202,6 @@ export function platform(p) {
       <p>默认按数据中最大日期理解“本季度”等相对时间。支持一张表、一个聚合和一个分组。日期格式为 YYYY-MM-DD。</p>
       <p>缺失数据不补零。变化率以比较期绝对值为分母，比较期为零或缺失时不计算。金额使用浮点数，财务结算前请独立核查原账。</p>`,
     )}
-    </div></div>`
+    </div>`
 }
 export { table }

@@ -5,6 +5,7 @@ import { mountPlot } from './charts.js'
 import * as pages from './pages.js'
 import * as details from './details.js'
 import { editor, confirmForm } from './editor.js'
+import { settings } from './settings.js'
 import { showMap } from './map.js'
 
 const fragment = new URLSearchParams(location.hash.slice(1))
@@ -14,9 +15,12 @@ const nav = [
   { id: 'data', label: '数据来源', icon: 'database' },
   { id: 'metrics', label: '业务口径', icon: 'review' },
   { id: 'board', label: '收藏看板', icon: 'layers' },
-  { id: 'platform', label: '能力与版本', icon: 'box', footer: true },
+  { id: 'settings', label: '设置', icon: 'settings', footer: true },
 ]
-const initial = nav.find((n) => n.id === location.hash.slice(1))?.id || 'analysis'
+const legacyPlatform = ['#platform', '#settings/platform'].includes(location.hash)
+const initial = legacyPlatform
+  ? 'settings'
+  : nav.find((n) => n.id === location.hash.slice(1))?.id || 'analysis'
 if (access) history.replaceState(null, '', location.pathname)
 const ui = mountStudio(document.querySelector('#app'), {
   brand: 'DataAgent',
@@ -36,6 +40,7 @@ let index,
   point,
   checks,
   mode = initial,
+  settingsDraft = '',
   mobile = 'result',
   unmount = () => {},
   timer,
@@ -99,7 +104,7 @@ async function enter(token) {
     index.sources.find((item) => item.id === localStorage.getItem('da.source')) || index.sources[0]
   if (selected) await selectSource(selected.id)
   else mobile = 'chat'
-  await navigate(mode)
+  await navigate(mode, legacyPlatform)
 }
 async function selectSource(id, runId) {
   const next = await call('sources/' + id)
@@ -120,6 +125,11 @@ async function reload() {
 }
 function header() {
   if (!index) return
+  if (mode === 'settings') {
+    ui.actions.innerHTML =
+      '<button class="da-btn quiet" data-act="to-desk">' + icon('arrowLeft') + '返回工作台</button>'
+    return
+  }
   ui.actions.innerHTML = `${
     ctx
       ? `<label class="da-picker">${icon('database')}
@@ -135,31 +145,41 @@ function header() {
         await navigate(['data', 'metrics'].includes(mode) ? mode : 'analysis')
       })
 }
-async function navigate(id) {
+function updateModel(state) {
+  index.platform.model = state.ready
+  index.platform.model_name = state.model
+  index.platform.model_revision = state.revision
+}
+async function navigate(id, showPlatform = false) {
   if (!index) return
+  const config = id === 'settings' ? await call('settings/model') : null
   const items = id === 'board' ? await Promise.all(index.pinned.map((row) => call('runs/' + row.id))) : []
   unmount()
   unmount = () => {}
   ui.closeDrawer()
+  if (mode === 'analysis' && id === 'settings') settingsDraft = by('#ask textarea')?.value || ''
+  const restore = mode === 'settings' && id === 'analysis'
   mode = id
   ui.setCurrent(mode)
   const name = nav.find((n) => n.id === id)?.label
   document.title = (name || '工作台') + ' · DataAgent'
   history.replaceState(null, '', '#' + mode)
   header()
-  if (id === 'platform') v.innerHTML = pages.platform(index.platform)
-  else if (id === 'board') v.innerHTML = pages.board(items, index)
+  if (config) {
+    updateModel(config)
+    settings(v, config, index.platform, safe, updateModel, showPlatform)
+  } else if (id === 'board') v.innerHTML = pages.board(items, index)
   else if (!ctx) v.innerHTML = pages.startPage()
   else if (id === 'data') v.innerHTML = pages.sources(ctx, index)
   else if (id === 'metrics') v.innerHTML = pages.knowledge(ctx, checks)
-  else render()
+  else render(restore ? settingsDraft : undefined)
+  if (id !== 'settings') settingsDraft = ''
   window.scrollTo({ top: 0 })
 }
 
-function render() {
+function render(draft = by('#ask textarea')?.value || '') {
   unmount()
-  const draft = by('#ask textarea')?.value || ''
-  v.innerHTML = desk(ctx, r, chart, index.platform.model, mobile)
+  v.innerHTML = desk(ctx, r, chart, index.platform.model && index.platform.model_name, mobile)
   unmount = mountPlot(v.querySelector('.da-chart'), r, chart, (p) => {
     point = p
     drawer('分组详情', details.focusPoint(r, p))
@@ -169,6 +189,12 @@ function render() {
   const ask = v.querySelector('#ask')
   const input = ask.querySelector('textarea')
   input.value = draft
+  const model = ask.elements.model
+  if (model) {
+    model.onchange = () => {
+      ask.querySelector('.da-model-note').hidden = !model.checked
+    }
+  }
   input.oninput = () => {
     ask.querySelector('.da-send').disabled = !input.value.trim()
   }
@@ -185,7 +211,12 @@ function render() {
   }
 }
 async function propose(question, model = false) {
-  const reply = await call(src('/propose'), { question, parent: r?.id, model })
+  const reply = await call(src('/propose'), {
+    question,
+    parent: r?.id,
+    model,
+    model_revision: model ? index.platform.model_revision : undefined,
+  })
   if (reply.review) edit(reply.plan, question, reply.reason, reply.method)
   else await analyze(reply.plan, question, reply.method)
 }
@@ -281,6 +312,8 @@ function revoke(name) {
 }
 async function handle(data) {
   switch (data.act) {
+    case 'settings':
+      return navigate('settings')
     case 'upload':
       return pickFile(null)
     case 'refresh':
@@ -308,7 +341,7 @@ async function handle(data) {
       await selectSource(data.source || ctx.source.id, data.id)
       return navigate('analysis')
     case 'suggest':
-      return propose(data.q)
+      return propose(data.q, !!by('#ask input[name=model]')?.checked)
     case 'map':
       return showMap(ui, ctx, r, chart, (data) => safe(() => handle(data)))
     case 'proof':

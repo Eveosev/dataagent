@@ -131,11 +131,14 @@ function chat(ctx, r, model) {
     '<form class="da-composer" id="ask"><textarea rows="2" spellcheck="false" maxlength="500" aria-label="数据问题" placeholder="' +
     (r ? '继续提问，或调整分析条件…' : '想从这份数据了解什么？') +
     '"></textarea>' +
+    (model ? '<small class="da-model-note" hidden>将问题和字段结构发给 ' + h(model) + '</small>' : '') +
     '<div class="da-row"><div class="da-actions">' +
     btn('edit', '编辑条件', 'settings', '', 'quiet') +
     (model
-      ? '<label class="da-ai" title="仅发送问题和字段结构，需再次核对计划"><input name="model" type="checkbox">模型</label>'
-      : '') +
+      ? '<label class="da-ai" title="' +
+        h(model) +
+        ' · 发送问题和字段结构，需核对计划"><input name="model" type="checkbox">使用模型</label>'
+      : btn('settings', '配置模型', 'model', '', 'quiet')) +
     '</div><button type="submit" disabled class="da-send" title="发送" aria-label="发送">' +
     icon('send') +
     '</button></div></form></section>'

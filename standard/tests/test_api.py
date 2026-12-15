@@ -148,6 +148,9 @@ def test_model_draft_rejects_unknown_fields_and_requires_review(client, monkeypa
     from dataagent_standard.analysis import Plan
 
     s = upload(client)
+    assert client.post(
+        "/api/settings/model", json={"base_url": "https://test.invalid/v1", "model": "mock"}
+    ).is_success
     monkeypatch.setattr(workspace, "model_plan", lambda *_: Plan(op="sum", field="cost"))
     answer = client.post(s + "/propose", json={"question": "总成本", "model": True}).json()
     assert answer["review"] and answer["method"] == "editor" and "不匹配" in answer["reason"]

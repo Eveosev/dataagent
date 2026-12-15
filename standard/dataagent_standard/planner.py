@@ -1,14 +1,13 @@
 """Local analysis vocabulary, with optional one-turn AgentCPM plan proposals."""
 
 import json
-import os
 import re
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from .analysis import Plan
+from .model_settings import Connection
 from .plugins import host_path
 
 
@@ -196,30 +195,11 @@ def local_plan(question, source, metrics, previous=None):
     return Plan(**options)
 
 
-def model_ready():
-    return bool(os.environ.get("DATAAGENT_MODEL_URL") and os.environ.get("DATAAGENT_MODEL"))
-
-
-def model_plan(question, source):
+def model_plan(question, source, connection=None):
     """Only user-chosen question and schema are provided. Never submit records or history."""
-    if not model_ready():
-        raise Clarify("请先配置 AgentCPM 模型地址和模型名")
-    endpoint = os.environ["DATAAGENT_MODEL_URL"]
-    url = urlsplit(endpoint)
-    if (
-        not url.hostname
-        or url.username
-        or url.password
-        or url.query
-        or url.fragment
-        or not (
-            url.scheme == "https"
-            or url.scheme == "http"
-            and url.hostname in ("127.0.0.1", "localhost", "::1")
-        )
-    ):
-        raise Clarify("模型地址需要 HTTPS 或本机 HTTP，密钥应通过环境变量提供")
-    runtime = host_path().with_name("cpmrt")
+    connection = connection or Connection.environment()
+    if not connection:
+        raise Clarify("请在设置中配置模型 API")
     schema = [{k: c[k] for k in ("name", "kind")} for c in source["columns"]]
     prompt = (
         "将问题转为一个只读数据分析计划，只输出一个 JSON 对象，禁止 Markdown、SQL 和工具调用。"
@@ -230,15 +210,26 @@ def model_plan(question, source):
             ensure_ascii=False,
         )
     )
+    result = complete(connection, prompt)
+    try:
+        return Plan.model_validate_json(result)
+    except ValueError as exc:
+        raise Clarify("模型未返回可用的结构化计划，请手动选择分析条件") from exc
+
+
+def complete(connection: Connection, prompt: str) -> str:
+    """Use the same one-turn AgentCPM provider for connection probes and actual plans."""
+    runtime = host_path().with_name("cpmrt")
     with tempfile.TemporaryDirectory(prefix="dataagent-plan-") as temp:
         workspace = Path(temp).resolve()
         home = workspace / "home"
         (home / ".mint").mkdir(parents=True)
-        key = os.getenv("DATAAGENT_MODEL_KEY", "")
+        key = connection.api_key
         config = {
             "provider": "openai",
-            "model": os.environ["DATAAGENT_MODEL"],
-            "base_url": endpoint,
+            "model": connection.model,
+            "base_url": connection.base_url,
+            "supports_tools": False,
             "auth_mode": "api-key" if key else "none",
             "api_key_env": "DATAAGENT_MODEL_KEY" if key else "",
             "max_retries": 0,
@@ -277,8 +268,21 @@ def model_plan(question, source):
                 timeout=35,
                 check=True,
             )
-            if len(completed.stdout) > 16_384:
-                raise ValueError("response limit")
-            return Plan.model_validate_json(completed.stdout.strip())
-        except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            raise Clarify("AgentCPM 未返回可用的结构化计划。请检查模型配置或手动选择口径") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise Clarify("模型请求超时，请检查网络或稍后重试") from exc
+        except subprocess.CalledProcessError as exc:
+            # Provider and runtime errors may contain credentials or customer text.
+            detail = exc.stderr or ""
+            if "HTTP 401" in detail or "HTTP 403" in detail:
+                raise Clarify("模型服务拒绝访问，请检查 API Key 和模型权限") from exc
+            if "HTTP 404" in detail:
+                raise Clarify("未找到模型接口，请检查 API 地址与模型名称") from exc
+            if "HTTP 429" in detail:
+                raise Clarify("模型服务限流或额度不足，请稍后重试") from exc
+            raise Clarify("无法调用模型，请检查 API 地址、模型名称、密钥及网络") from exc
+        except (OSError, ValueError) as exc:
+            raise Clarify("模型运行时不可用，请检查本地 AgentCPM 环境") from exc
+        result = completed.stdout.strip()
+        if not result or len(result) > 16_384:
+            raise Clarify("模型未返回有效内容，请检查接口兼容性")
+        return result

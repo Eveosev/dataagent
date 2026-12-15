@@ -178,7 +178,14 @@
   border-color: transparent;
   opacity: 1;
 }
+.da-model-note {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 0 3px 8px;
+}
 .da-ai {
+  cursor: pointer;
+  accent-color: var(--da-blue);
   font-size: 12px;
   display: flex;
   align-items: center;

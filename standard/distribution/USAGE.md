@@ -5,7 +5,9 @@ macOS 可直接双击 DataAgent.command。应用会先自检，再选择空闲�
 1. 复核归档旁的 SHA-256，解压到一个空目录。在该目录运行 `./install.sh`，核验清单和离线示例。这个命令仅检查当前目录，不修改系统配置。
 2. 运行 `./start.sh --open` 打开本机工作台。若只启动服务，运行 `./start.sh` 并在浏览器打开终端中的完整链接。访问凭据属于本次启动，请勿转发。
 3. 示例订单均为合成数据。新建空工作区可用 `./start.sh --home ~/my-data --no-demo --port 0`。默认目录为 `~/.dataagent-standard`，按 Ctrl+C 停止。
-4. 模型为可选功能。设置 `DATAAGENT_MODEL_URL`、`DATAAGENT_MODEL` 和可选 `DATAAGENT_MODEL_KEY` 后，在对话框勾选模型。服务仅将当前问题和字段结构发送给指定模型，返回的查询计划经确认后在本地运行。
+4. 在左下角「设置 → 模型 API」填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 API Key。免密服务可留空。可点「测试连接」发送一条固定消息，点「保存配置」后立即生效。测试和模型问数均可能产生调用费用。
+5. 返回分析工作台，勾选「使用模型」后提问。服务会将当前问题、字段名和类型发给模型，原始数据行留在本机。请先检查问题中有无敏感信息。核对模型建议的计划后点击「运行分析」。
+6. 默认只在本次服务运行期间保留密钥。勾选「在此工作区记住密钥」后，密钥会明文写入工作区的 `model.json`，权限为 `0600`。可在设置页清除配置。若启动时设置了 `DATAAGENT_MODEL_URL`、`DATAAGENT_MODEL` 和可选的 `DATAAGENT_MODEL_KEY`，清除后会恢复使用环境配置。
 
 Linux 成品面向 x86_64 + musl。也可从本目录的 Dockerfile 构建 Alpine 容器。设置不短于 32 字符的随机 `DATAAGENT_ACCESS_TOKEN`，将 `/data` 挂载为可写卷，仅将 8765 端口映射到宿主机的回环地址。用户 UID 为 10001。浏览器打开 http://127.0.0.1:8765/ 后输入令牌。
 

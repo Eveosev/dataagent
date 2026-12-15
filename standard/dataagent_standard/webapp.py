@@ -19,6 +19,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .analysis import Input, Plan
 from .exports import csv_report, html_report, knowledge_zip
 from .intake import MAX_BYTES, SelectTable
+from .model_settings import ModelDraft
+from .planner import complete
 from .plugins import ROOT, MintTools
 from .workspace import Conflict, Missing, Workspace
 
@@ -35,6 +37,11 @@ class Ask(Input):
     question: Question
     parent: Id | None = None
     model: bool = False
+    model_revision: str | None = None
+
+
+class ClearModel(Input):
+    revision: str | None = None
 
 
 class Analyze(Input):
@@ -179,6 +186,24 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
     def index():
         return library().index()
 
+    @app.get("/api/settings/model")
+    def settings():
+        return library().models.state()
+
+    @app.post("/api/settings/model/test")
+    def test_connection(body: ModelDraft):
+        connection = library().models.resolve(body)
+        complete(connection, "连接测试。请只回复 OK。")
+        return {"ok": True}
+
+    @app.post("/api/settings/model")
+    def save_connection(body: ModelDraft):
+        return library().models.save(body)
+
+    @app.post("/api/settings/model/clear")
+    def clear_connection(body: ClearModel):
+        return library().models.clear(body.revision)
+
     @app.post("/api/sources")
     async def upload(
         request: Request,
@@ -195,7 +220,7 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
 
     @app.post("/api/sources/{key}/propose")
     def propose(key: Id, body: Ask):
-        return library().propose(key, body.question, body.parent, body.model)
+        return library().propose(key, body.question, body.parent, body.model, body.model_revision)
 
     @app.post("/api/sources/{key}/run")
     def run(key: Id, body: Analyze):

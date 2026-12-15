@@ -12,7 +12,8 @@ from uuid import uuid4
 from .analysis import Plan, compile_query, execute, periods
 from .harness import VERSION, Harness
 from .intake import ingest
-from .planner import Clarify, default_plan, local_plan, model_plan, model_ready
+from .model_settings import ModelSettings
+from .planner import Clarify, default_plan, local_plan, model_plan
 from .plugins import ROOT
 
 
@@ -80,6 +81,7 @@ class Workspace:
         self.home.mkdir(parents=True, mode=0o700, exist_ok=True)
         self.path = self.home / "library.sqlite"
         self.host = host
+        self.models = ModelSettings(self.home)
         self.harness = Harness(self.home)
         self.lock = RLock()
         with self._db() as db:
@@ -188,6 +190,7 @@ class Workspace:
         )
 
     def index(self):
+        model = self.models.state()
         with self._db() as db:
             sources = []
             for row in db.execute("SELECT meta FROM sources ORDER BY rowid DESC"):
@@ -217,7 +220,9 @@ class Workspace:
                 "platform": {
                     "mint": self.host.engine,
                     "fde": VERSION,
-                    "model": model_ready(),
+                    "model": model["ready"],
+                    "model_name": model["model"],
+                    "model_revision": model["revision"],
                     "tools": [
                         {"name": name, "description": tool["description"], "plugin": tool["source"]}
                         for name, tool in self.host.catalog.items()
@@ -248,13 +253,17 @@ class Workspace:
                 "suggested": default_plan(s, metrics).model_dump(exclude_none=True),
             }
 
-    def propose(self, key, question, parent=None, use_model=False):
+    def propose(self, key, question, parent=None, use_model=False, model_revision=None):
         with self._db() as db:
             s = self._load(db, key)
             metrics = self._metrics(db, key)
             prior = self._prior(db, key, parent)
         try:
-            plan = model_plan(question, s) if use_model else local_plan(question, s, metrics, prior)
+            plan = (
+                model_plan(question, s, self.models.active(model_revision))
+                if use_model
+                else local_plan(question, s, metrics, prior)
+            )
             # Never let a missing field silently become the first option in the editor.
             if use_model:
                 try:
