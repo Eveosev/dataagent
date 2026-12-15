@@ -1,0 +1,33 @@
+[package]
+name="dataagent/standard"
+version="0.1.0"
+kind="agent"
+description="DataAgent 企业数据分析工作台"
+license="Apache-2.0"
+[artifacts]
+layout="any"
+[core]
+version= "^0.1.84"
+flavor="std"
+[registry]
+default="mint-hub"
+[dependencies]
+"iface/loop"="=0.1.4"
+"agentcpm/loop-turn"="=0.3.3"
+"mint/provider-openai"="=0.1.0"
+"agentcpm/store"="=0.1.2"
+"agentcpm/session"="=0.1.4"
+"agentcpm/context-assembly"="=0.1.11"
+"agentcpm/authz-gate"="=0.1.11"
+"agentcpm/env"="=0.1.1"
+[slots]
+loop="agentcpm/loop-turn"
+model=["mint/provider-openai"]
+store="agentcpm/store"
+session="agentcpm/session"
+context="agentcpm/context-assembly"
+policy="agentcpm/authz-gate"
+env="agentcpm/env"
+[loop]
+selected="builtin-turn"
+protocol="agentcpm-builtin-turn-loop/1"

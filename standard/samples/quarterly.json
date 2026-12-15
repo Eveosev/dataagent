@@ -1,0 +1,11 @@
+{
+  "name": "季度营收",
+  "question": "分析本季度各区域营收及环比变化",
+  "measure": {"op":"sum","field":"支付金额","subtract":"退款金额","filters":[{"field":"状态","value":"已支付"}]},
+  "plan": {"group":"区域","date":"日期","period":"quarter","compare":"previous","chart":"bar"},
+  "expect": {
+    "start":"2026-07-01","end":"2026-09-30","rows":405,
+    "value":8436758,"previous":6890161,
+    "groups":{"华东":2310893,"华南":1877020,"华北":1365913,"西南":1365780,"华中":935560,"西北":581592}
+  }
+}

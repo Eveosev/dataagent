@@ -1,0 +1,19 @@
+[package]
+name = "dataagent/profile"
+version = "0.1.0"
+kind = "plugin"
+subkind = "js"
+description = "探查单列的类型、缺失与分布，保留前导零。"
+license = "Apache-2.0"
+
+[requires]
+api = "^0.1"
+flavors = ["std"]
+
+[provides]
+tools = ["data_profile"]
+
+[capabilities]
+
+[artifacts]
+layout = "any"

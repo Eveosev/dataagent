@@ -4,6 +4,12 @@ DataAgent / FDE Agent 的能力包、方案与实施记录。狭义 DataAgent �
 
 在 AgentOS 宿主中挂载于 `domains/dataagent/`；工作约定见 [AGENTS.md](AGENTS.md)。
 
+## DataAgent Standard
+
+[直接运行工作台](standard/README.md) · [应用与四个插件的本地索引](standard/index.json) · [架构与复用](docs/dataagent/22%20DataAgent%20标准应用与插件复用.md)
+
+在已准备好 uv、AgentCPM OS CLI 和 Studio 私仓读取权限的开发机上，运行 `./standard/start --open --port 0`。离线成品自带 Studio、FDE Harness、Mint Host 和示例数据。
+
 ## 布局
 
 ```text
