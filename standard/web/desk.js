@@ -13,11 +13,16 @@ import {
   quality,
   span,
   metricTitle,
+  skyBtn,
 } from './common.js'
 
-function story(r) {
+function story(r, compact = false) {
   if (!r.current.total.rows) return '当前条件没有匹配记录。可以扩大日期范围，或移除一项筛选。'
   if (r.current.check.empty) return '找到匹配记录，但指标字段都是空值，无法得出数值结论。'
+  const insight = r.scope_filters && r.insights?.growth
+  if (insight) {
+    return h(insight.summary) + '，占净增额的 <b>' + h(insight.card.percent) + '</b>。'
+  }
   const total = r.current.total.value
   const noun = h(metricTitle(r))
   const suffix = h(unit(r))
@@ -34,6 +39,7 @@ function story(r) {
             ' <b>' +
             number(Math.abs(r.change * 100)) +
             '%</b>'
+  if (compact) return copy + '。' + h(r.insights?.top?.summary)
   const ranked = r.rows.filter((g) => g.value != null).sort((a, b) => b.value - a.value)
   if (ranked.length > 1) {
     const top = ranked[0]
@@ -47,6 +53,19 @@ function story(r) {
 }
 
 function suggestions(ctx, r) {
+  if (r?.scope_filters && r.parent) {
+    const parent = ctx.history.find((item) => item.id === r.parent)
+    const back = parent
+      ? skyBtn(
+          'run',
+          '返回' + (parent.plan.group || '原') + '总览',
+          'back',
+          'data-id="' + h(parent.id) + '"',
+          'quiet',
+        )
+      : ''
+    if (back) return back
+  }
   const cols = ctx.source.columns
   const texts = cols.filter(
     (c) => c.kind === 'text' && c.distinct > 1 && c.distinct < 25 && c.name !== r?.plan.group,
@@ -74,7 +93,16 @@ function suggestions(ctx, r) {
 
 function previousTurns(ctx, r) {
   const turns = []
+  const previous = ctx.previous && ctx.previous.id === r?.parent ? ctx.previous : null
   let parent = r?.parent
+  if (previous) {
+    turns.push(`<div class="sky-history">
+      <div class="da-message">${h(previous.question)}</div>
+      <div class="da-byline"><span class="da-agent">${icon('spark')}</span>DataAgent</div>
+      <div class="da-answer">${story(previous, true)}</div>
+      <button type="button" class="da-text-btn" data-act="previous-proof" aria-label="查看上次分析依据">${icon('trace')}查看分析依据</button></div>`)
+    parent = previous.parent
+  }
   while (parent && turns.length < 100) {
     const item = ctx.history.find((t) => t.id === parent)
     if (!item) break
@@ -94,7 +122,17 @@ function previousTurns(ctx, r) {
   return turns.join('')
 }
 
-function chat(ctx, r, model) {
+function savedQuestion(r) {
+  let text = r.question
+  // Resolve the original demonstrative only for a single, verified scope.
+  // Keep the original utterance unchanged in history and on the tooltip.
+  if (r.scope_filters?.length === 1 && r.scope_filters[0].value != null)
+    text = text.replace(/^只看这个(?:地区|区域|分组)?(?=，|,|$)/, () => '只看' + r.scope_filters[0].value)
+  return `<div class="da-message" title="${h(r.question)}">${h(text)}</div>`
+}
+
+function chat(ctx, r, model, live) {
+  const followUp = ctx.previous && ctx.previous.id === r?.parent
   return (
     '<section class="da-chat da-surface" aria-label="分析对话">' +
     '<div class="da-row da-thread-head"><h2>分析对话</h2><div class="da-actions">' +
@@ -103,10 +141,10 @@ function chat(ctx, r, model) {
     '</div></div>' +
     '<div class="da-thread">' +
     previousTurns(ctx, r) +
-    (r ? '<div class="da-message">' + h(r.question) + '</div>' : '') +
-    '<div class="da-byline"><span class="da-agent">' +
-    icon('spark') +
-    '</span>DataAgent</div>' +
+    (r ? savedQuestion(r) : '') +
+    (followUp
+      ? ''
+      : '<div class="da-byline"><span class="da-agent">' + icon('spark') + '</span>DataAgent</div>') +
     '<div class="da-answer">' +
     (r
       ? story(r)
@@ -116,20 +154,39 @@ function chat(ctx, r, model) {
         ctx.source.columns.length +
         ' 个字段。你可以直接提问，也可以选择字段和计算方式。') +
     '</div>' +
-    (r
-      ? '<button type="button" class="da-text-btn" data-act="proof">' +
+    (r && !followUp
+      ? '<button type="button" class="da-text-btn" data-act="' +
+        (live?.preview ? 'root-proof' : 'proof') +
+        '">' +
         icon('trace') +
         (r.current.check.empty ? '查看匹配情况' : '查看分析依据') +
         icon('chevron') +
         '</button>'
       : '') +
-    '<div class="da-ideas"><small>' +
-    (r ? '继续分析' : '试着提问') +
-    '</small>' +
+    (followUp
+      ? '<div class="sky-return">'
+      : '<div class="da-ideas"><small>' + (r ? '继续分析' : '试着提问') + '</small>') +
     suggestions(ctx, r) +
     '</div></div>' +
-    '<form class="da-composer" id="ask"><textarea rows="2" spellcheck="false" maxlength="500" aria-label="数据问题" placeholder="' +
-    (r ? '继续提问，或调整分析条件…' : '想从这份数据了解什么？') +
+    (r ? '<div class="da-live-row" aria-live="polite"></div>' : '') +
+    '<form class="da-composer" id="ask">' +
+    (live?.focus
+      ? btn(
+          'clear-focus',
+          (live.preview || r).plan.group + ' · ' + live.focus.label + '　×',
+          '',
+          'aria-label="取消选区"',
+          'da-scope',
+        )
+      : '') +
+    '<textarea rows="2" spellcheck="false" maxlength="500" aria-label="数据问题" placeholder="' +
+    (live?.focus
+      ? '例如，只看这个，换成按渠道'
+      : live && ctx.source.demo && !followUp
+        ? '例如，只看华东，换成按渠道'
+        : r
+          ? '继续提问，或调整分析条件…'
+          : '想从这份数据了解什么？') +
     '"></textarea>' +
     (model ? '<small class="da-model-note" hidden>将问题和字段结构发给 ' + h(model) + '</small>' : '') +
     '<div class="da-row"><div class="da-actions">' +
@@ -145,7 +202,7 @@ function chat(ctx, r, model) {
   )
 }
 
-function outcome(ctx, r, chart) {
+function outcome(ctx, r, chart, preview) {
   const s = ctx.source
   if (!r)
     return (
@@ -158,6 +215,7 @@ function outcome(ctx, r, chart) {
       ) +
       '</section>'
     )
+  const scope = r.scope_filters?.map((f) => f.value).join(' · ') || ''
   const cur = r.current
   const base = r.prior
   const metric = r.active_metric
@@ -175,15 +233,26 @@ function outcome(ctx, r, chart) {
   const evidence = cur.check.empty ? '暂无有效值' : '已复核 ' + number(cur.total.rows) + ' 条记录'
   return (
     '<section class="da-result da-surface" aria-label="分析结果">' +
+    (preview
+      ? '<div class="da-preview-bar"><span>' +
+        h(scope + (r.plan.group || '') + '预览 · 未保存') +
+        '</span><div class="da-actions">' +
+        skyBtn('undo-preview', '回退', 'undo', '', 'quiet') +
+        skyBtn('adopt', '采用结果', 'adopt', '', 'primary') +
+        '</div></div>'
+      : '') +
     '<div class="da-row da-result-heading"><div><h1>' +
-    h(title(r)) +
+    h(scope + title(r)) +
     '</h1><div class="da-sub">' +
     span(cur) +
     (s.demo ? '　·　合成示例' : '') +
+    (base ? '<span class="sky-comparison">比较期　' + span(base) + '</span>' : '') +
     '</div></div><div class="da-actions">' +
-    tool('map', 'expand', '打开结果画布') +
-    tool('pin', 'layers', r.pinned ? '移出看板' : '加入看板', 'aria-pressed="' + r.pinned + '"') +
-    btn('export', '导出', 'download', 'aria-label="导出"') +
+    (preview
+      ? tool('trace', 'trace', '查看追踪')
+      : tool('map', 'expand', '打开结果画布') +
+        tool('pin', 'layers', r.pinned ? '移出看板' : '加入看板', 'aria-pressed="' + r.pinned + '"') +
+        btn('export', '导出', 'download', 'aria-label="导出"')) +
     '</div></div>' +
     '<div class="da-summary"><div><span>' +
     h(metricTitle(r)) +
@@ -225,26 +294,35 @@ function outcome(ctx, r, chart) {
         chart.total +
         ' 组，导出包含全部。</div>'
       : '') +
-    (base ? '<div class="da-note">比较期　' + span(base) + '</div>' : '') +
+    (base
+      ? '<div class="da-note da-period"><span>比较期　' +
+        span(base) +
+        '</span>' +
+        (!preview && r.scope_filters && r.insights?.growth
+          ? skyBtn('growth', '查看增长贡献', 'follow', '', 'sky-reopen')
+          : '') +
+        '</div>'
+      : '') +
     '<div class="da-basis"><div class="da-row"><button class="da-text-btn" data-act="edit">' +
     icon('edit') +
     '<span>' +
     h(r.expression) +
     '</span></button>' +
-    btn('confirm', stat, 'review', cur.check.empty ? 'disabled' : '', 'quiet') +
+    (preview ? '' : btn('confirm', stat, 'review', cur.check.empty ? 'disabled' : '', 'quiet')) +
     '</div>' +
     '<div class="da-row"><button class="da-audit" data-act="proof">' +
     icon(cur.check.empty ? 'info' : 'check') +
     evidence +
     (cur.check.missing ? ' · 缺失 ' + cur.check.missing + ' 条' : '') +
     '</button><div class="da-actions">' +
-    btn('evidence', '明细', 'table', '', 'quiet') +
-    btn('sql', 'SQL', 'prompt', '', 'quiet') +
+    (preview
+      ? ''
+      : btn('evidence', '明细', 'table', '', 'quiet') + btn('sql', 'SQL', 'prompt', '', 'quiet')) +
     '</div></div></div></section>'
   )
 }
 
-export function desk(ctx, r, chart, model, mobile) {
+export function desk(ctx, r, chart, model, mobile, live) {
   return (
     '<div class="da-mobile-switch" role="group" aria-label="工作区视图">' +
     btn('mobile', '对话', 'spark', 'data-to="chat" aria-pressed="' + (mobile === 'chat') + '"') +
@@ -253,8 +331,8 @@ export function desk(ctx, r, chart, model, mobile) {
     '<div class="da-desk" data-side="' +
     mobile +
     '">' +
-    chat(ctx, r, model) +
-    outcome(ctx, r, chart) +
+    chat(ctx, live?.preview ? live.root : r, model, live) +
+    outcome(ctx, r, chart, live?.preview) +
     '</div>'
   )
 }

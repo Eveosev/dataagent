@@ -1,0 +1,366 @@
+"""End-to-end real HTTP, WebSocket, Web Audio and a synthetic Chromium microphone."""
+
+import base64
+import json
+from threading import Event
+from urllib.parse import urljoin
+
+import browser
+import pytest
+from browser import button, nav, shot
+from playwright.sync_api import expect
+from test_voice_gateway import KEY, gateway
+
+app = browser.app
+
+
+def settings(page, config):
+    nav(page, "设置")
+    button(page, "实时语音").click()
+    form = page.locator("#duplex-settings")
+    form.locator("select[name=protocol]").select_option(config["protocol"])
+    for k in ("base_url", "model", "api_key"):
+        form.locator("[name=" + k + "]").fill(config[k])
+    return form
+
+
+def test_duplex_setup_preserves_chat_and_mic_privacy(app):
+    p = app
+    with gateway("minicpm") as (cfg, events):
+        form = settings(p, cfg)
+        shot(p, "duplex-setup")
+        button(form, "测试连接").click()
+        expect(form.locator(".da-connection-result")).to_contain_text("握手成功")
+        expect(form.locator(".da-connection-result")).to_contain_text("16 kHz")
+        button(form, "保存配置").click()
+        expect(p.locator(".da-duplex-panel .da-tag")).to_have_text("已配置")
+        expect(form.locator("[name=api_key]")).to_have_value("")
+        assert KEY not in p.content()
+        button(p, "模型 API").click()
+        expect(p.locator("#model-settings [name=base_url]")).to_have_value("")
+        nav(p, "分析工作台")
+        button(p, "启动 SkyLive").click()
+        button(p, "展开 SkyLive").click()
+        button(p, "语音输入").click()
+        expect(p.locator(".da-co-permission")).to_contain_text("voice-test")
+        expect(button(p, "开始连续对话")).to_be_visible()
+        button(p, "暂不开启").click()
+        assert len([e for e in events if e["type"] == "session.init"]) == 1
+        page_url = p.url.split("#")[0] + "#settings/duplex"
+        p.goto(page_url)
+        p.reload()
+        expect(form).to_be_visible()
+        button(form, "清除配置").click()
+        button(form, "确认清除").click()
+        expect(p.locator(".da-duplex-panel .da-tag")).to_have_text("未配置")
+
+
+SYNTHETIC = """(() => {
+  const mic=window.simMic={captures:0,starts:0,stops:0}
+  const play=AudioBufferSourceNode.prototype.start, stop=AudioBufferSourceNode.prototype.stop
+  AudioBufferSourceNode.prototype.start=function(...a) {
+    mic.starts++;mic.rate=this.buffer.sampleRate; mic.frames=this.buffer.length
+    return play.apply(this,a)
+  }
+  AudioBufferSourceNode.prototype.stop=function(...a) {mic.stops++;return stop.apply(this,a)}
+  mic.capture=async (constraints)=>{
+    if (!constraints.audio || constraints.video) throw Error('audio only')
+    mic.captures++
+    const ctx=new AudioContext({sampleRate:44100})
+    const osc=ctx.createOscillator()
+    osc.frequency.value=438
+    mic.volume=ctx.createGain()
+    mic.volume.gain.value=0
+    const dest=ctx.createMediaStreamDestination()
+    osc.connect(mic.volume).connect(dest)
+    await ctx.resume()
+    osc.start()
+    mic.track=dest.stream.getAudioTracks()[0]
+    return dest.stream
+  }
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:mic.capture}})
+})()"""
+
+
+def start_audio(page, config):
+    page.add_init_script(SYNTHETIC)
+    assert page.request.post(urljoin(page.url, "/api/settings/duplex"), data=config).ok
+    page.reload()
+    assert page.evaluate(
+        "typeof simMic.capture==='function' && navigator.mediaDevices.getUserMedia===simMic.capture"
+    )
+    button(page, "启动 SkyLive").click()
+    button(page, "展开 SkyLive").click()
+    button(page, "语音输入").click()
+    assert page.evaluate("simMic.captures") == 0
+    button(page, "开始连续对话").click()
+    expect(button(page, "静音麦克风")).to_be_visible(timeout=10000)
+
+
+def send_call(send, index, q):
+    send("input_audio_buffer.speech_started", item_id="speech_" + index)
+    send("input_audio_buffer.speech_stopped", item_id="speech_" + index)
+    send("response.created", response={"id": "turn_" + index})
+    call = {
+        "type": "function_call",
+        "name": "analyze_view",
+        "call_id": "invocation_" + index,
+        "arguments": json.dumps({"question": q}),
+    }
+    send("response.done", response={"id": "turn_" + index, "status": "completed", "output": [call]})
+
+
+@pytest.mark.parametrize("server_first", [False, True])
+def test_real_browser_audio_loopback_and_natural_interruption(app, server_first):
+    playing = Event()
+
+    def active(ws, read, send):
+        def until(kind):
+            while True:
+                msg = read()
+                if msg["type"] == kind:
+                    return msg
+
+        assert len(base64.b64decode(until("input_audio_buffer.append")["audio"])) == 960
+        send_call(send, "1", "哪个区域营收最高？")
+        result = until("conversation.item.create")["item"]
+        assert result["call_id"] == "invocation_1"
+        assert json.loads(result["output"]) == {"status": "guided"}
+        until("response.create")
+        send("response.created", response={"id": "reply1"})
+        send(
+            "response.output_audio.delta",
+            response_id="reply1",
+            item_id="audio1",
+            delta=base64.b64encode(b"\x01\x00" * 96000).decode(),
+        )
+        if server_first:
+            assert playing.wait(4)
+            send("input_audio_buffer.speech_started", item_id="speech_2")
+        else:
+            until("response.cancel")
+        cut = until("conversation.item.truncate")
+        assert cut["item_id"] == "audio1" and 0 <= cut["audio_end_ms"] < 4000
+        send(
+            "response.output_audio.delta", response_id="reply1", item_id="audio1", delta="AAAAAA=="
+        )
+        until("input_audio_buffer.append")
+        send_call(send, "2", "只看这个，按渠道分组")
+        result = until("conversation.item.create")["item"]
+        assert result["call_id"] == "invocation_2"
+        assert json.loads(result["output"]) == {"status": "preview"}
+        until("response.create")
+        while read():
+            pass
+
+    p = app
+    with gateway("openai", active=active) as (config, events):
+        start_audio(p, config)
+        expect(p.locator(".da-co-reply")).to_contain_text("华东营收最高")
+        expect(p.locator(".da-co-state")).to_have_text("正在回答")
+        assert p.evaluate("[simMic.rate,simMic.frames,simMic.captures]") == [24000, 96000, 1]
+        shot(p, "voice-speaking")
+        playing.set()
+        if not server_first:
+            p.evaluate("simMic.volume.gain.value=.1")
+        expect(p.locator(".da-co-state")).not_to_have_text("正在回答", timeout=2000)
+        assert p.evaluate("simMic.stops") == 1
+        p.evaluate("simMic.volume.gain.value=0")
+        expect(p.locator(".da-primary-number")).to_have_text("2,310,893")
+        expect(button(p, "采用结果")).to_be_visible()
+        assert p.evaluate("simMic.starts") == 1
+        button(p, "静音麦克风").click()
+        assert not p.evaluate("simMic.track.enabled")
+        button(p, "恢复麦克风").click()
+        assert p.evaluate("simMic.track.enabled")
+        shot(p, "voice-live")
+        button(p, "结束连续对话").click()
+        assert p.evaluate("simMic.track.readyState") == "ended"
+        button(p, "结束协作").click()
+        expect(button(p, "采用结果")).to_be_visible()
+        nav(p, "追踪记录")
+        expect(p.locator("#view")).to_contain_text("语音打断")
+        assert KEY not in p.content()
+    assert len([e for e in events if e["type"] == "input_audio_buffer.append"]) > 2
+
+
+@pytest.mark.parametrize("video", [False, True])
+def test_minicpm_omni_steps_use_only_opted_in_chart(app, video):
+    def active(ws, read, send):
+        for i, q in enumerate(("哪个区域营收最高？", "只看这个，按渠道分组", "谁贡献了最多增长？")):
+            chunk = read()
+            assert chunk["type"] == "input.append"
+            payload = chunk["input"]
+            assert len(base64.b64decode(payload["audio"])) == 64000
+            if video:
+                jpeg = base64.b64decode(payload["video_frames"][0])
+                assert jpeg.startswith(b"\xff\xd8") and len(jpeg) < 128000
+            else:
+                assert "video_frames" not in payload
+            key = "session-response-" + str(i)
+            send("response.output.delta", kind="text", text="你问的是，" + q, response_id=key)
+            send("response.output.delta", kind="audio", audio="AAAAAA==", response_id=key)
+            send("response.output.delta", kind="listen")
+        while read():
+            pass
+
+    p = app
+    with gateway("minicpm", active=active, video=video) as (config, events):
+        p.add_init_script(SYNTHETIC)
+        assert p.request.post(urljoin(p.url, "/api/settings/duplex"), data=config).ok
+        p.reload()
+        assert p.evaluate(
+            "typeof simMic.capture==='function' && navigator.mediaDevices.getUserMedia===simMic.capture"
+        )
+        button(p, "启动 SkyLive").click()
+        button(p, "展开 SkyLive").click()
+        button(p, "语音输入").click()
+        share = p.locator(".da-co [name=video]")
+        expect(share).not_to_be_checked()
+        if video:
+            share.check()
+            shot(p, "share-chart")
+        button(p, "开始连续对话").click()
+        expect(p.locator(".da-co-reply")).to_contain_text("27.4%")
+        expect(p.locator(".da-primary-number")).to_have_text("2,310,893")
+        expect(p.locator(".da-co-reply")).to_contain_text("42.79%")
+        expect(button(p, "采用结果")).to_be_visible()
+        assert p.evaluate("simMic.rate") == 24000
+        assert p.evaluate("simMic.track.readyState") == "live"
+        button(p, "搜索页面").click()
+        assert p.evaluate("simMic.track.readyState") == "ended"
+        p.keyboard.press("Escape")
+        expect(button(p, "结束连续对话")).not_to_be_visible()
+        button(p, "结束协作").click()
+        expect(button(p, "采用结果")).to_be_visible()
+    assert len([x for x in events if x["type"] == "input.append"]) >= 3
+
+
+def test_native_can_read_verified_results_and_stop_on_speech(app):
+    """Optional browser narration speaks only local numbers. No raw device or internet."""
+    from browser_voice import MOCK_SPEECH
+
+    def active(ws, read, send):
+        read()
+        for kind, args in [
+            ("text", {"text": "你问的是，哪个区域营收最高？"}),
+            ("audio", {"audio": "AAAAAA=="}),
+            ("listen", {}),
+        ]:
+            send("response.output.delta", kind=kind, response_id="native", **args)
+        while read():
+            pass
+
+    p = app
+    with gateway("minicpm", active=active) as (config, _):
+        p.add_init_script(MOCK_SPEECH)
+        p.add_init_script(SYNTHETIC)
+        assert p.request.post(urljoin(p.url, "/api/settings/duplex"), data=config).ok
+        p.reload()
+        assert p.evaluate(
+            "typeof simMic.capture==='function' && navigator.mediaDevices.getUserMedia===simMic.capture"
+        )
+        button(p, "启动 SkyLive").click()
+        button(p, "展开 SkyLive").click()
+        button(p, "协作选项").click()
+        p.get_by_label("通过浏览器朗读讲解").check()
+        button(p, "开始连续对话").click()
+        button(p, "开始连续对话").click()
+        expect(p.locator(".da-co-state")).to_have_text("正在朗读")
+        assert "2,310,893" in p.evaluate("log.outputs[0].text")
+        assert p.evaluate("[simMic.starts,log.inputs.length]") == [0, 0]
+        p.evaluate("simMic.volume.gain.value=.1")
+        expect(p.locator(".da-co-state")).to_have_text("正在聆听")
+        assert p.evaluate("log.canceled") == 1
+        button(p, "结束连续对话").click()
+        assert p.evaluate("simMic.track.readyState") == "ended"
+
+
+def test_failed_stream_restores_keyboard_and_stops_the_microphone(app):
+    def active(ws, read, send):
+        read()
+        send("error", error={"code": "rate_limit_exceeded", "message": KEY})
+
+    p = app
+    with gateway("openai", active=active) as (cfg, _):
+        p.add_init_script(SYNTHETIC)
+        assert p.request.post(urljoin(p.url, "/api/settings/duplex"), data=cfg).ok
+        p.reload()
+        assert p.evaluate(
+            "typeof simMic.capture==='function' && navigator.mediaDevices.getUserMedia===simMic.capture"
+        )
+        button(p, "启动 SkyLive").click()
+        button(p, "展开 SkyLive").click()
+        button(p, "语音输入").click()
+        button(p, "开始连续对话").click()
+        expect(p.locator(".da-co-reply")).to_contain_text("额度")
+        assert KEY not in p.content()
+        assert p.evaluate("simMic.track.readyState") == "ended"
+        button(p, "展开 SkyLive").click()
+        field = p.get_by_label("协作指令", exact=True)
+        field.fill("哪个区域营收最高？")
+        field.press("Enter")
+        expect(p.locator(".da-co-reply")).to_contain_text("2,310,893")
+
+
+def test_microphone_refusal_closes_audio_without_uploading(app):
+    p = app
+    with gateway("openai") as (config, events):
+        p.add_init_script("""Object.defineProperty(navigator,'mediaDevices',{configurable:true,
+           value:{refused:true,getUserMedia:async()=>{throw new DOMException('Denied','NotAllowedError')}}})""")
+        assert p.request.post(urljoin(p.url, "/api/settings/duplex"), data=config).ok
+        p.reload()
+        assert p.evaluate("navigator.mediaDevices.refused")
+        button(p, "启动 SkyLive").click()
+        button(p, "展开 SkyLive").click()
+        button(p, "语音输入").click()
+        button(p, "开始连续对话").click()
+        expect(p.locator(".da-co-reply")).to_contain_text("麦克风")
+        expect(button(p, "结束连续对话")).not_to_be_visible()
+        button(p, "展开 SkyLive").click()
+        expect(p.get_by_label("协作指令", exact=True)).to_be_focused()
+    assert [e["type"] for e in events] == ["session.update"]
+
+
+def test_sidecar_only_final_text_is_traced_and_model_echo_is_ignored(app):
+    from browser_voice import MOCK_SPEECH
+
+    echo_sent = Event()
+
+    def active(ws, read, send):
+        assert read()["type"] == "input.append"
+        send("response.output.delta", kind="text", response_id="sidecar1", text="你问的是，华东")
+        send("response.output.delta", kind="listen", response_id="sidecar1")
+        echo_sent.set()
+        while read():
+            pass
+
+    p = app
+    with gateway("minicpm", active=active) as (config, _):
+        p.add_init_script(MOCK_SPEECH)
+        p.add_init_script(SYNTHETIC)
+        assert p.request.post(urljoin(p.url, "/api/settings/duplex"), data=config).ok
+        p.reload()
+        assert p.evaluate(
+            "typeof simMic.capture==='function' && navigator.mediaDevices.getUserMedia===simMic.capture"
+        )
+        button(p, "启动 SkyLive").click()
+        button(p, "展开 SkyLive").click()
+        button(p, "语音输入").click()
+        p.locator(".da-co [name=sidecar]").check()
+        button(p, "开始连续对话").click()
+        expect(button(p, "静音麦克风")).to_be_visible()
+        p.evaluate("log.inputs[0].onresult(results(['华东',false]))")
+        assert echo_sent.wait(3)
+        assert not p.locator(".da-preview-bar").count()
+        p.evaluate("log.inputs[0].onresult(results(['只看华南，按渠道拆',true]))")
+        expect(p.locator(".da-primary-number")).to_have_text("1,877,020")
+        button(p, "结束连续对话").click()
+        assert p.evaluate("log.inputs[0].aborted")
+        trace = p.request.get(urljoin(p.url, "/api/analysis/traces")).json()["sessions"][0]
+        events = p.request.get(urljoin(p.url, "/api/analysis/traces/" + trace["id"])).json()[
+            "events"
+        ]
+        kinds = [e["kind"] for e in events]
+        assert kinds.count("voice_question") == 1 and kinds.count("accepted") == 1
+        assert "只看华南" not in str(events)

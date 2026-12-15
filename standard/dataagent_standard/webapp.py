@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Query, Request, Response
+from fastapi import FastAPI, Query, Request, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,11 +17,16 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .analysis import Input, Plan
+from .chat_transport import chat_probe
+from .duplex_settings import DuplexDraft
 from .exports import csv_report, html_report, knowledge_zip
 from .intake import MAX_BYTES, SelectTable
 from .model_settings import ModelDraft
 from .planner import complete
 from .plugins import ROOT, MintTools
+from .realtime import Sessions, router
+from .voice_api import voice_socket
+from .voice_gateway import open_gateway
 from .workspace import Conflict, Missing, Workspace
 
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -86,11 +91,13 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
     async def lifespan(app):
         with MintTools() as host:
             app.state.library = Workspace(home, host, demo=demo)
+            app.state.analysis = Sessions(app.state.library)
             if callback := getattr(app.state, "when_ready", None):
                 asyncio.get_running_loop().call_later(0.3, callback)
             yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.include_router(router)
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", *([allowed_host] if allowed_host else [])],
@@ -107,7 +114,12 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
             request.headers.get("sec-fetch-site") == "cross-site" and path.startswith("/api/")
         ):
             return error(403, "仅允许同源访问")
-        if request.method not in ("GET", "HEAD"):
+        if request.method == "DELETE":
+            if request.headers.get("content-length", "0") != "0" or request.headers.get(
+                "transfer-encoding"
+            ):
+                return error(413, "结束会话不接受请求体")
+        elif request.method not in ("GET", "HEAD"):
             try:
                 length = int(request.headers.get("content-length", "-1"))
             except ValueError:
@@ -196,6 +208,11 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
         complete(connection, "连接测试。请只回复 OK。")
         return {"ok": True}
 
+    @app.post("/api/settings/model/test-collaboration")
+    def test_collaboration(body: ModelDraft):
+        chat_probe(library().models.resolve(body))
+        return {"ok": True}
+
     @app.post("/api/settings/model")
     def save_connection(body: ModelDraft):
         return library().models.save(body)
@@ -203,6 +220,28 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
     @app.post("/api/settings/model/clear")
     def clear_connection(body: ClearModel):
         return library().models.clear(body.revision)
+
+    @app.websocket("/api/analysis/sessions/{sid}/voice")
+    async def audio(ws: WebSocket, sid: Id):
+        await voice_socket(ws, sid, cookie, session)
+
+    @app.get("/api/settings/duplex")
+    def duplex_settings():
+        return library().duplex.state()
+
+    @app.post("/api/settings/duplex/test")
+    async def probe_duplex(body: DuplexDraft):
+        connection = library().duplex.resolve(body)
+        async with open_gateway(connection) as gateway:
+            return gateway.capabilities()
+
+    @app.post("/api/settings/duplex")
+    def save_duplex(body: DuplexDraft):
+        return library().duplex.save(body)
+
+    @app.post("/api/settings/duplex/clear")
+    def clear_duplex(body: ClearModel):
+        return library().duplex.clear(body.revision)
 
     @app.post("/api/sources")
     async def upload(

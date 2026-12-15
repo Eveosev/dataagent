@@ -1,5 +1,6 @@
 """Opt-in smoke test for a locally built image, without printing credentials."""
 
+import json
 import os
 import secrets
 import subprocess
@@ -8,6 +9,7 @@ from time import monotonic, sleep
 from zipfile import ZipFile
 
 import httpx
+from websockets.sync.client import connect
 
 
 def test_readonly_container():
@@ -58,6 +60,40 @@ def test_readonly_container():
             sample = client.get("/api/workspace").json()["sources"][0]
             key = "/api/sources/" + sample["id"]
             context = client.get(key).json()
+            assert not client.get("/api/settings/duplex").json()["ready"]
+            assert client.get("/web/voice-capture.js").is_success
+            assert (
+                client.get("/web/skylive/orb.svg")
+                .headers["content-type"]
+                .startswith("image/svg+xml")
+            )
+            base = "/api/analysis/sessions"
+            state = client.post(base, json={"run": context["history"][0]["id"]}).json()
+            path = base + "/" + state["session"]
+            cookie = "; ".join(f"{k}={v}" for k, v in client.cookies.items())
+            with connect(
+                "ws://" + addr + path + "/voice",
+                origin="http://" + addr,
+                proxy=None,
+                additional_headers={"Cookie": cookie},
+            ) as ws:
+                ws.send(json.dumps({"type": "start", "revision": "unknown"}))
+                assert json.loads(ws.recv(timeout=5))["type"] == "error"
+            turn = {
+                "base": state["base"],
+                "turn_seq": 1,
+                "op_id": "test",
+                "question": "哪个区域营收最高？",
+                "collaboration": {},
+            }
+            assert client.post(path + "/turns", json=turn).status_code == 202
+            for _ in range(60):
+                next_state = client.get(path).json()
+                if next_state["status"] != "pending":
+                    break
+                sleep(0.05)
+            assert next_state["guidance"]["label"] == "华东"
+            assert client.delete(path).is_success
             assert context["source"]["fde"]["handoff"]["outcome"] == "ready"
             case = client.post(key + "/evaluate", json={}).json()[0]
             assert case["ok"] and case["actual"] == 8436758

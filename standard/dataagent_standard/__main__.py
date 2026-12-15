@@ -62,6 +62,9 @@ def main():
             port=sock.getsockname()[1],
             access_log=False,
             log_level="warning",
+            ws_max_size=196608,
+            ws_max_queue=32,
+            ws_per_message_deflate=False,
             proxy_headers=False,
         )
 

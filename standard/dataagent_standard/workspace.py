@@ -1,6 +1,8 @@
 """Local, single-user library. Sources and computed results are immutable snapshots."""
 
+import hmac
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -10,10 +12,12 @@ from threading import RLock
 from uuid import uuid4
 
 from .analysis import Plan, compile_query, execute, periods
+from .duplex_settings import DuplexSettings
+from .guidance import view_insights
 from .harness import VERSION, Harness
 from .intake import ingest
 from .model_settings import ModelSettings
-from .planner import Clarify, default_plan, local_plan, model_plan
+from .planner import Clarify, default_plan, followup_plan, local_plan, model_plan
 from .plugins import ROOT
 
 
@@ -43,6 +47,29 @@ def _measure_key(measure):
     return encode(
         {**measure, "filters": sorted(measure.get("filters", []), key=lambda x: x["field"])}
     )
+
+
+def public_preview(preview):
+    """Hide server-only row locators and the adoption signature from the client."""
+    result = {k: v for k, v in preview.items() if k != "_signature"}
+    for key in ("current", "prior"):
+        if result[key]:
+            result[key] = {k: v for k, v in result[key].items() if k != "indices"}
+    result["insights"] = view_insights(result)
+    return result
+
+
+def _match_metric(metrics, plan):
+    key = _measure_key(plan.measure())
+    return next((m for m in metrics if m["active"] and _measure_key(m["measure"]) == key), None)
+
+
+def _check_measure(plan, baseline):
+    measure = plan.measure()
+    if any(measure.get(k) != baseline.get(k) for k in ("op", "field", "subtract")) or any(
+        f not in measure["filters"] for f in baseline.get("filters", [])
+    ):
+        raise Conflict("实时追问保留原指标和口径筛选。如需变更，请回退并关闭实时预览。")
 
 
 def _metadata(source):
@@ -82,8 +109,10 @@ class Workspace:
         self.path = self.home / "library.sqlite"
         self.host = host
         self.models = ModelSettings(self.home)
+        self.duplex = DuplexSettings(self.home)
         self.harness = Harness(self.home)
         self.lock = RLock()
+        self._preview_key = secrets.token_bytes(32)
         with self._db() as db:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY, meta TEXT, snapshot TEXT);
@@ -91,6 +120,8 @@ class Workspace:
                     summary TEXT, body TEXT, pinned INTEGER NOT NULL DEFAULT 0);
               CREATE TABLE IF NOT EXISTS metrics(source TEXT REFERENCES sources(id),
                     name TEXT, version INTEGER, body TEXT, PRIMARY KEY(source,name,version));
+              CREATE TABLE IF NOT EXISTS preview_adoptions(
+                    id TEXT PRIMARY KEY, source TEXT REFERENCES sources(id), digest TEXT NOT NULL);
               CREATE INDEX IF NOT EXISTS source_runs ON runs(source);
             """)
             empty = not db.execute("SELECT 1 FROM sources LIMIT 1").fetchone()
@@ -223,6 +254,7 @@ class Workspace:
                     "model": model["ready"],
                     "model_name": model["model"],
                     "model_revision": model["revision"],
+                    "duplex": self.duplex.public(),
                     "tools": [
                         {"name": name, "description": tool["description"], "plugin": tool["source"]}
                         for name, tool in self.host.catalog.items()
@@ -294,6 +326,142 @@ class Workspace:
             ]
         return None
 
+    @staticmethod
+    def _base(db, key, parent, metrics):
+        summary = _lookup(db, "SELECT summary FROM runs WHERE id=? AND source=?", parent, key)
+        plan = Plan(**summary["plan"])
+        metric = summary["metric"] or _match_metric(metrics, plan)
+        return summary["plan"], metric
+
+    @staticmethod
+    def _check_metric(metric, metrics):
+        if metric and (not metric["active"] or metric not in metrics):
+            raise Conflict("口径已更新或撤销，请重新核对分析")
+
+    def mentioned_filters(self, key, question, dimensions):
+        """Issue a reference only for unambiguous values explicitly typed in this turn."""
+        with self._db() as db:
+            source = self._load(db, key)
+        matched = {}
+        for i, column in enumerate(source["columns"]):
+            if column["name"] not in dimensions or column["kind"] != "text":
+                continue
+            for row in source["records"]:
+                value = row[i]
+                if value and 2 <= len(value) <= 80 and value in question:
+                    matched.setdefault(value, set()).add(column["name"])
+        matches = []
+        for value, fields in matched.items():
+            if len(fields) > 1 or any(value != other and value in other for other in matched):
+                raise Clarify("存在同名或重叠的筛选值，请点选要分析的分组。")
+            matches.append({"field": next(iter(fields)), "value": value})
+        return matches
+
+    def validate_live(self, root, plan=None):
+        """Recheck current authority at input, publication and result-read boundaries."""
+        key = root["source_id"]
+        with self._db() as db:
+            source = self._meta(db, key)
+            metrics = self._metrics(db, key)
+        if source["revision"] != root["revision"]:
+            raise Conflict("数据快照已变化，请重新打开分析")
+        metric = root.get("metric") or root.get("active_metric")
+        self._check_metric(metric, metrics)
+        if not metric and _match_metric(metrics, Plan(**root["plan"])):
+            raise Conflict("业务口径已更新，请重新打开分析")
+        if plan:
+            fields = {
+                plan.group,
+                plan.field,
+                plan.subtract,
+                plan.date,
+                *(f.field for f in plan.filters),
+            }
+            if fields - {None} - {c["name"] for c in source["columns"]}:
+                raise ValueError("分析条件中包含未知字段")
+            _check_measure(plan, metric["measure"] if metric else root["plan"])
+
+    def followup(self, key, question, parent, prior=None, focus=None):
+        with self._db() as db:
+            s = self._load(db, key)
+            metrics = self._metrics(db, key)
+            base, metric = self._base(db, key, parent, metrics)
+        previous = prior or base
+        try:
+            self._check_metric(metric, metrics)
+            measure = metric["measure"] if metric else base
+            _check_measure(Plan(**previous), measure)
+            plan = followup_plan(question, s, metrics, previous, focus)
+            _check_measure(plan, measure)
+        except (Clarify, Conflict) as exc:
+            return {"review": True, "reason": str(exc), "method": "editor", "plan": previous}
+        return {
+            "review": False,
+            "reason": "",
+            "method": "local",
+            "plan": plan.model_dump(exclude_none=True),
+        }
+
+    def preview(self, key, question, plan, parent=None, method="local"):
+        with self._db() as db:
+            s = self._load(db, key)
+            metrics = self._metrics(db, key)
+            if parent:
+                base, metric = self._base(db, key, parent, metrics)
+                self._check_metric(metric, metrics)
+                _check_measure(plan, metric["measure"] if metric else base)
+            else:
+                metric = _match_metric(metrics, plan)
+        result = self._compute(s, question, plan, parent, method, metric)
+        fixed = metric["measure"]["filters"] if metric else []
+        result.update(
+            scope_filters=[f for f in result["plan"]["filters"] if f not in fixed],
+            pinned=False,
+            active_metric=metric,
+        )
+        result["_signature"] = hmac.new(
+            self._preview_key, encode(result).encode(), sha256
+        ).hexdigest()
+        return result
+
+    def adopt_preview(self, key, preview):
+        """Adopt exactly the computed result. Never repeat an uncertain external call."""
+        result = dict(preview)
+        signature = result.pop("_signature", None)
+        if result.get("source_id") != key or not isinstance(signature, str):
+            raise Conflict("无效的预览或数据源")
+        body = encode(result).encode()
+        digest = sha256(body).hexdigest()
+        rid = result.get("id")
+        with self.lock, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            reserved = db.execute(
+                "SELECT digest FROM preview_adoptions WHERE id=? AND source=?", (rid, key)
+            ).fetchone()
+            if reserved:
+                if digest != reserved[0]:
+                    raise Conflict("预览内容已变化，请重新计算")
+                if db.execute("SELECT 1 FROM runs WHERE id=? AND source=?", (rid, key)).fetchone():
+                    return self.result(rid)
+                raise Conflict("采用回执待核对，请勿重复提交")
+            if not hmac.compare_digest(
+                signature, hmac.new(self._preview_key, body, sha256).hexdigest()
+            ):
+                raise Conflict("预览失效或内容已变化，请重新计算")
+            s = self._meta(db, key)
+            if result["revision"] != s["revision"]:
+                raise Conflict("数据快照已变化，请重新计算")
+            self._prior(db, key, result["parent"])
+            self._check_metric(result["metric"], self._metrics(db, key))
+            db.execute("INSERT INTO preview_adoptions VALUES (?,?,?)", (rid, key, digest))
+            # Reserve before FDE. A reservation with no run means the outcome is unknown.
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            self._check_metric(result["metric"], self._metrics(db, key))
+            result.pop("pinned")
+            result.pop("active_metric")
+            return self._save_run(db, s, result)
+
     def run(self, key, question, plan, parent=None, method="editor"):
         with self.lock, self._db() as db:
             s = self._load(db, key)
@@ -301,17 +469,12 @@ class Workspace:
             return self._run(db, s, question, plan, parent, method)
 
     def _run(self, db, s, question, plan, parent, method):
+        metric = _match_metric(self._metrics(db, s["id"]), plan)
+        result = self._compute(s, question, plan, parent, method, metric)
+        return self._save_run(db, s, result)
+
+    def _compute(self, s, question, plan, parent, method, metric):
         result = execute(self.host, s, plan)
-        rid = uid()
-        evidence = self.harness.adopt(s, question, rid)
-        metric = next(
-            (
-                m
-                for m in self._metrics(db, s["id"])
-                if m["active"] and _measure_key(m["measure"]) == _measure_key(plan.measure())
-            ),
-            None,
-        )
         title = (
             metric["name"]
             if metric
@@ -322,7 +485,7 @@ class Workspace:
         if plan.subtract and not metric:
             title = plan.field + " − " + plan.subtract
         result.update(
-            id=rid,
+            id=uid(),
             source_id=s["id"],
             created=now(),
             question=question,
@@ -331,9 +494,14 @@ class Workspace:
             unit=metric["unit"] if metric else "",
             parent=parent,
             metric=metric,
-            evidence=evidence,
+            evidence=None,
             revision=s["revision"],
         )
+        return result
+
+    def _save_run(self, db, s, result):
+        rid = result["id"]
+        result["evidence"] = self.harness.adopt(s, result["question"], rid)
         db.execute(
             "INSERT INTO runs(id,source,summary,body) VALUES (?,?,?,?)",
             (rid, s["id"], encode(_head(result)), encode(result)),
@@ -341,18 +509,13 @@ class Workspace:
         return self._present(db, result, False)
 
     def _present(self, db, result, pinned):
-        for k in ("current", "prior"):
-            if result[k]:
-                result[k].pop("indices", None)
-        active = next(
-            (
-                m
-                for m in self._metrics(db, result["source_id"])
-                if m["active"]
-                and _measure_key(m["measure"]) == _measure_key(Plan(**result["plan"]).measure())
-            ),
-            None,
-        )
+        result = public_preview(result)
+        metrics = self._metrics(db, result["source_id"])
+        if "scope_filters" in result and result["metric"]:
+            metric = result["metric"]
+            active = metric if metric in metrics and metric["active"] else None
+        else:
+            active = _match_metric(metrics, Plan(**result["plan"]))
         result.update(pinned=pinned, active_metric=active)
         return result
 

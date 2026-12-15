@@ -170,11 +170,22 @@ export function dataTable(r) {
   )
 }
 
-export function mountPlot(target, r, chart, onPoint) {
+export function mountPlot(target, r, chart, onPoint, mark) {
   let stop = () => {}
   if (!target || !r.rows.length) return stop
   if (chart.chart === 'table') {
     target.innerHTML = dataTable(r)
+    if (onPoint && r.plan.group && !r.plan.bucket) {
+      target.querySelectorAll('tbody tr').forEach((row, index) => {
+        const label = row.cells[0]
+        const button = document.createElement('button')
+        button.className = 'da-text-btn'
+        button.textContent = label.textContent
+        button.onclick = () => onPoint(r.rows[index])
+        label.replaceChildren(button)
+        if (mark != null && r.rows[index].label === mark) row.classList.add('da-co-mark')
+      })
+    }
     return stop
   }
   const tip = document.createElement('div')
@@ -193,6 +204,17 @@ export function mountPlot(target, r, chart, onPoint) {
       svgPlot(r, chart, plotWidth, height - 2) +
       '</div>'
     target.append(tip)
+    if (mark != null) {
+      const index = r.rows.findIndex((p) => p.label === mark) - offset
+      const hit = target.querySelector('[data-point="' + index + '"]')
+      if (hit) {
+        hit.classList.add('da-co-mark')
+        const left = Number(hit.getAttribute('x'))
+        const w = Number(hit.getAttribute('width'))
+        if (left < target.scrollLeft || left + w > target.scrollLeft + width)
+          target.scrollLeft = Math.max(0, left + w / 2 - width / 2)
+      }
+    }
   }
   const observer = new ResizeObserver(draw)
   observer.observe(target)

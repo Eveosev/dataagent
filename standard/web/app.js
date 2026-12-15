@@ -1,5 +1,8 @@
 import { mountStudio } from '/studio-ui/studio.js'
-import { h, icon, block, option, call, tool } from './common.js'
+import { Collaborator } from './collaborate.js'
+import { Live } from './live.js'
+import { h, icon, block, option, call, tool, btn, skyBtn, skyIcon } from './common.js'
+import { traces } from './traces.js'
 import { desk } from './desk.js'
 import { mountPlot } from './charts.js'
 import * as pages from './pages.js'
@@ -15,12 +18,13 @@ const nav = [
   { id: 'data', label: '数据来源', icon: 'database' },
   { id: 'metrics', label: '业务口径', icon: 'review' },
   { id: 'board', label: '收藏看板', icon: 'layers' },
+  { id: 'traces', label: '追踪记录', icon: 'trace' },
   { id: 'settings', label: '设置', icon: 'settings', footer: true },
 ]
-const legacyPlatform = ['#platform', '#settings/platform'].includes(location.hash)
-const initial = legacyPlatform
-  ? 'settings'
-  : nav.find((n) => n.id === location.hash.slice(1))?.id || 'analysis'
+const page = access ? fragment.get('page') : location.hash.slice(1)
+const legacyPlatform = ['platform', 'settings/platform'].includes(page)
+const initial =
+  legacyPlatform || page === 'settings/duplex' ? 'settings' : nav.find((n) => n.id === page)?.id || 'analysis'
 if (access) history.replaceState(null, '', location.pathname)
 const ui = mountStudio(document.querySelector('#app'), {
   brand: 'DataAgent',
@@ -41,6 +45,9 @@ let index,
   checks,
   mode = initial,
   settingsDraft = '',
+  traceId = null,
+  co,
+  live,
   mobile = 'result',
   unmount = () => {},
   timer,
@@ -51,9 +58,13 @@ const by = (selector) => document.querySelector(selector)
 const toast = by('.da-toast')
 function notify(message) {
   clearTimeout(timer)
+  const saved = message === '已保存到分析历史'
+  toast.classList.toggle('sky-saved', saved)
   toast.textContent = message
+  if (saved) toast.insertAdjacentHTML('afterbegin', skyIcon('saved'))
   toast.hidden = false
-  if (ui.drawer.open) ui.drawer.append(toast)
+  if (saved && innerWidth >= 1210) by('.top-actions').before(toast)
+  else if (ui.drawer.open) ui.drawer.append(toast)
   else document.body.append(toast)
   timer = setTimeout(() => (toast.hidden = true), 4200)
 }
@@ -85,6 +96,7 @@ async function safe(fn) {
 }
 
 function login(message) {
+  resetLive()
   ctx = null
   ui.actions.replaceChildren()
   unmount()
@@ -104,15 +116,27 @@ async function enter(token) {
     index.sources.find((item) => item.id === localStorage.getItem('da.source')) || index.sources[0]
   if (selected) await selectSource(selected.id)
   else mobile = 'chat'
-  await navigate(mode, legacyPlatform)
+  await navigate(
+    page === 'collaborate' ? page : mode,
+    legacyPlatform || (page === 'settings/duplex' ? 'duplex' : false),
+  )
 }
 async function selectSource(id, runId) {
   const next = await call('sources/' + id)
   const current = runId || next.history[0]?.id
   const item = current ? await call('runs/' + current) : null
   if (item && item.source_id !== id) throw new Error('分析结果不属于所选数据源')
+  if (
+    item?.parent &&
+    item.scope_filters?.length &&
+    next.history.some((parent) => parent.id === item.parent)
+  ) {
+    const previous = await call('runs/' + item.parent)
+    if (previous.source_id === id) next.previous = previous
+  }
   ctx = next
   r = item
+  resetLive(r && ctx.source.demo)
   chart = r?.chart
   checks = null
   mobile = r ? 'result' : 'chat'
@@ -120,11 +144,12 @@ async function selectSource(id, runId) {
 }
 async function reload() {
   index = await call('workspace')
-  await selectSource(ctx.source.id, r?.id)
+  await selectSource(ctx.source.id, live?.root.id || r?.id)
   await navigate(mode)
 }
 function header() {
   if (!index) return
+  if (mode === 'traces') return ui.actions.replaceChildren()
   if (mode === 'settings') {
     ui.actions.innerHTML =
       '<button class="da-btn quiet" data-act="to-desk">' + icon('arrowLeft') + '返回工作台</button>'
@@ -137,6 +162,20 @@ function header() {
     ${icon('chevron')}</label>`
       : ''
   }${tool('upload', 'upload', '导入数据')}`
+  if (mode === 'analysis') {
+    ui.actions.insertAdjacentHTML(
+      'beforeend',
+      skyBtn(
+        co ? 'end-skylive' : 'skylive',
+        co ? '结束协作' : 'SkyLive',
+        co ? 'exit' : 'launch',
+        co
+          ? 'title="结束协作，保留预览"'
+          : 'aria-label="启动 SkyLive" title="打开实时协作 (Ctrl + Shift + Space)" aria-keyshortcuts="Control+Shift+Space"',
+        'da-skylive',
+      ),
+    )
+  }
   const picker = ui.actions.querySelector('select')
   if (picker)
     picker.onchange = () =>
@@ -152,13 +191,19 @@ function updateModel(state) {
 }
 async function navigate(id, showPlatform = false) {
   if (!index) return
+  if (toast.classList.contains('sky-saved')) toast.hidden = true
+  const collaborate = id === 'collaborate'
+  if (collaborate && mode === 'analysis' && by('.da-desk')) return openCollaboration()
+  if (collaborate) id = 'analysis'
+  if (co && !collaborate) endCollaboration()
   const config = id === 'settings' ? await call('settings/model') : null
   const items = id === 'board' ? await Promise.all(index.pinned.map((row) => call('runs/' + row.id))) : []
   unmount()
   unmount = () => {}
   ui.closeDrawer()
-  if (mode === 'analysis' && id === 'settings') settingsDraft = by('#ask textarea')?.value || ''
-  const restore = mode === 'settings' && id === 'analysis'
+  if (mode === 'analysis' && ['settings', 'traces'].includes(id))
+    settingsDraft = by('#ask textarea')?.value || ''
+  const restore = ['settings', 'traces'].includes(mode) && id === 'analysis'
   mode = id
   ui.setCurrent(mode)
   const name = nav.find((n) => n.id === id)?.label
@@ -169,29 +214,182 @@ async function navigate(id, showPlatform = false) {
     updateModel(config)
     settings(v, config, index.platform, safe, updateModel, showPlatform)
   } else if (id === 'board') v.innerHTML = pages.board(items, index)
+  else if (id === 'traces') unmount = await traces(v, traceId, () => safe(() => navigate('analysis')))
   else if (!ctx) v.innerHTML = pages.startPage()
   else if (id === 'data') v.innerHTML = pages.sources(ctx, index)
   else if (id === 'metrics') v.innerHTML = pages.knowledge(ctx, checks)
   else render(restore ? settingsDraft : undefined)
-  if (id !== 'settings') settingsDraft = ''
+  if (collaborate) openCollaboration()
+  if (!['settings', 'traces'].includes(id)) settingsDraft = ''
   window.scrollTo({ top: 0 })
+}
+
+function endCollaboration() {
+  if (!co) return
+  const panel = co
+  co = null
+  panel.close()
+  if (panel.review) live.dismiss(panel.review)
+  if (live.pending) live.stop().catch(fail)
+  ui.setCurrent('analysis')
+  header()
+  document.title = '分析工作台 · DataAgent'
+  history.replaceState(null, '', '#analysis')
+}
+
+function openCollaboration(showGrowth = false) {
+  if (toast.classList.contains('sky-saved')) toast.hidden = true
+  if (co) {
+    return co.expand()
+  }
+  if (!r) return notify('先打开一份分析结果，再启动 SkyLive。')
+  if (!live) resetLive(true)
+  const switchToResult = mobile !== 'result' && matchMedia('(max-width: 750px)').matches
+  document.title = 'SkyLive 实时协作 · DataAgent'
+  history.replaceState(null, '', '#collaborate')
+  mobile = 'result'
+  co = new Collaborator(v, live, index.platform, ctx.source.demo, {
+    showGrowth,
+    error: fail,
+    chart: () => chart.chart,
+    exit: () => {
+      endCollaboration()
+      render()
+    },
+    settings: (section) => safe(() => navigate('settings', section)),
+    trace: () => safe(() => navigate('traces')),
+    edit: (review) => edit(review.plan, review.question, review.reason, 'editor', review),
+    undo: () =>
+      safe(async () => {
+        if (live.pending) await live.stop()
+        if (live.preview) await live.revert()
+        else co?.message('已在最初的分析结果。')
+      }),
+    select: (label) =>
+      safe(async () => {
+        if (label == null) live.focus = null
+        else await live.select(label)
+        co?.selected()
+        render()
+      }),
+  })
+  header()
+  if (switchToResult || live.focus || co.savedContribution) render()
+  else progress()
+}
+
+document.addEventListener('keydown', (event) => {
+  if (!index || ui.drawer.open || event.isComposing || event.repeat || by('dialog[open]')) return
+  if (event.ctrlKey && event.shiftKey && event.code === 'Space') {
+    event.preventDefault()
+    if (co) co.toggle()
+    else safe(() => navigate('collaborate'))
+  }
+  if (event.key === 'Escape' && co) {
+    event.preventDefault()
+    co.escape()
+  }
+})
+
+function resetLive(enabled = false) {
+  endCollaboration()
+  live?.close()
+  live = enabled ? new Live(r, updateLive, fail) : null
+  traceId = null
+}
+
+function progress() {
+  co?.refresh()
+  const bar = v.querySelector('.da-live-row')
+  if (!bar) return
+  const pending = live?.pending
+  const model = by('#ask input[name=model]')
+  if (model) model.disabled = !!(co || pending || live?.preview || live?.focus)
+  bar.hidden = !!co
+  bar.innerHTML = pending
+    ? '<span>正在分析，可直接改口</span>' + btn('stop', '停止', '', '', 'quiet')
+    : '<label class="da-ai"><input type="checkbox" name="preview"' +
+      (live ? ' checked' : '') +
+      (live?.preview ? ' disabled' : '') +
+      '>实时预览</label>' +
+      '<small>' +
+      (live ? '采用后保存' : '普通分析') +
+      '</small>'
+  const toggle = bar.querySelector('input')
+  if (toggle)
+    toggle.onchange = () => {
+      resetLive(toggle.checked)
+      render()
+    }
+  for (const action of ['adopt', 'undo-preview', 'edit', 'pin', 'confirm', 'type']) {
+    document.querySelectorAll('[data-act="' + action + '"]').forEach((b) => {
+      if (pending && !b.disabled) {
+        b.disabled = true
+        b.dataset.wait = 'true'
+      } else if (!pending && b.dataset.wait) {
+        b.disabled = false
+        delete b.dataset.wait
+      }
+    })
+  }
+}
+
+function updateLive(status, result) {
+  if (status === 'progress') return progress()
+  traceId = live.state.session
+  const displayed = r?.id
+  r = result
+  if (status === 'preview' || status === 'ready' || r.id !== displayed) chart = r.chart
+  co?.update(status, result)
+  const review = live.state.review
+  if (!review && ['preview', 'guided'].includes(status)) mobile = 'result'
+  if (mode !== 'analysis') return
+  const writing = document.activeElement === by('#ask textarea')
+  render()
+  if (review && !co?.review) edit(review.plan, review.question, review.reason, 'editor', review)
+  else if (writing && mobile === 'result') by('#ask textarea')?.focus({ preventScroll: true })
 }
 
 function render(draft = by('#ask textarea')?.value || '') {
   unmount()
-  v.innerHTML = desk(ctx, r, chart, index.platform.model && index.platform.model_name, mobile)
-  unmount = mountPlot(v.querySelector('.da-chart'), r, chart, (p) => {
-    point = p
-    drawer('分组详情', details.focusPoint(r, p))
-  })
+  v.innerHTML = desk(ctx, r, chart, index.platform.model && index.platform.model_name, mobile, live)
+  const unplot = mountPlot(
+    v.querySelector('.da-chart'),
+    r,
+    chart,
+    (p) => {
+      if (co && r.plan.group && !r.plan.bucket && p.label != null && p.rows) return co.select(p.label)
+      point = p
+      drawer('分组详情', details.focusPoint(r, p, live))
+    },
+    co?.mark,
+  )
+  const bar = v.querySelector('.da-preview-bar')
+  const desktop = matchMedia('(min-width: 1210px)')
+  const placeBar = () => {
+    if (!bar) return
+    if (desktop.matches) by('.top-actions').before(bar)
+    else v.querySelector('.da-result').prepend(bar)
+  }
+  placeBar()
+  if (bar) desktop.addEventListener('change', placeBar)
+  unmount = () => {
+    desktop.removeEventListener('change', placeBar)
+    bar?.remove()
+    unplot()
+  }
+  co?.annotate()
   const thread = v.querySelector('.da-thread')
   if (r?.parent) thread.scrollTop = thread.scrollHeight
   const ask = v.querySelector('#ask')
   const input = ask.querySelector('textarea')
   input.value = draft
+  progress()
   const model = ask.elements.model
   if (model) {
     model.onchange = () => {
+      if (model.checked && live) resetLive()
+      progress()
       ask.querySelector('.da-model-note').hidden = !model.checked
     }
   }
@@ -207,7 +405,16 @@ function render(draft = by('#ask textarea')?.value || '') {
   }
   ask.onsubmit = (e) => {
     e.preventDefault()
-    if (input.value.trim()) safe(() => propose(input.value.trim(), !!ask.elements.model?.checked))
+    const question = input.value.trim()
+    if (!question) return
+    if (busy) return notify('当前操作即将完成，请稍后发送。')
+    if (live) {
+      input.value = ''
+      input.oninput()
+      input.focus()
+      if (co) co.ask(question)
+      else live.submit(question)
+    } else safe(() => propose(question, !!ask.elements.model?.checked))
   }
 }
 async function propose(question, model = false) {
@@ -220,7 +427,18 @@ async function propose(question, model = false) {
   if (reply.review) edit(reply.plan, question, reply.reason, reply.method)
   else await analyze(reply.plan, question, reply.method)
 }
-function edit(plan, question = '', reason = '', method = 'editor') {
+function edit(plan, question = '', reason = '', method = 'editor', review) {
+  if (live && mode === 'analysis') {
+    const current = live
+    if (review) ui.drawer.addEventListener('close', () => current.dismiss(review), { once: true })
+    const node = editor(ctx.source, plan, question, reason, (spec, q) => {
+      current.submit(q, spec, review)
+      ui.closeDrawer()
+    })
+    node.querySelector('.da-submit').textContent = '预览结果'
+    drawer('分析条件', node)
+    return
+  }
   drawer(
     '分析条件',
     editor(ctx.source, plan, question, reason, (spec, q) => safe(() => analyze(spec, q, method))),
@@ -230,6 +448,7 @@ async function analyze(plan, question, method) {
   const next = await call(src('/run'), { plan, question, method, parent: r?.id })
   ctx = await call(src())
   r = next
+  resetLive(ctx.source.demo)
   chart = r.chart
   const input = by('#ask textarea')
   if (input) input.value = ''
@@ -312,6 +531,45 @@ function revoke(name) {
 }
 async function handle(data) {
   switch (data.act) {
+    case 'end-skylive':
+      return co?.handlers.exit()
+    case 'growth':
+      if (!co) openCollaboration(true)
+      if (!co?.savedContribution) co?.ask('谁贡献了最多增长？')
+      return
+    case 'skylive':
+      return openCollaboration()
+    case 'focus':
+      if (live.pending) return notify('请等待当前结果或点击停止。')
+      await live.select(point.label)
+      mobile = 'chat'
+      ui.closeDrawer()
+      render()
+      by('#ask textarea').focus()
+      return
+    case 'clear-focus':
+      if (co) return co.select(null)
+      live.focus = null
+      return render()
+    case 'trace':
+      return navigate('traces')
+    case 'undo-preview':
+      return live.revert()
+    case 'adopt': {
+      const draft = by('#ask textarea')?.value
+      co?.stopAudio()
+      const { run } = await live.adopt()
+      const session = live.state.session
+      await selectSource(ctx.source.id, run)
+      traceId = session
+      await navigate('analysis')
+      if (draft) {
+        by('#ask textarea').value = draft
+        by('#ask textarea').oninput()
+      }
+      notify('已保存到分析历史')
+      return
+    }
     case 'settings':
       return navigate('settings')
     case 'upload':
@@ -322,6 +580,7 @@ async function handle(data) {
       await selectSource(data.id)
       return navigate('data')
     case 'new':
+      resetLive()
       r = null
       chart = null
       mobile = 'chat'
@@ -341,11 +600,20 @@ async function handle(data) {
       await selectSource(data.source || ctx.source.id, data.id)
       return navigate('analysis')
     case 'suggest':
+      if (co) return co.ask(data.q)
+      if (live) {
+        live.submit(data.q)
+        return
+      }
       return propose(data.q, !!by('#ask input[name=model]')?.checked)
     case 'map':
       return showMap(ui, ctx, r, chart, (data) => safe(() => handle(data)))
+    case 'previous-proof':
+      return drawer('上次分析依据', details.historicalProof(ctx.source, ctx.previous))
+    case 'root-proof':
+      return drawer('分析依据', details.historicalProof(ctx.source, live.root))
     case 'proof':
-      return drawer('分析依据', details.proof(ctx.source, r))
+      return drawer('分析依据', details.proof(ctx.source, r, !!live?.preview))
     case 'sql':
       return drawer('只读 SQL', details.query(r))
     case 'evidence': {
@@ -358,7 +626,9 @@ async function handle(data) {
     case 'unpin':
       return pin(data.id, false)
     case 'type':
-      chart = await call(rid('/chart?kind=' + data.type))
+      chart = live?.preview
+        ? await call(live.path + '/results/' + r.id + '/chart?kind=' + data.type)
+        : await call(rid('/chart?kind=' + data.type))
       render()
       by('.da-types [aria-pressed=true]')?.focus({ preventScroll: true })
       return
@@ -398,6 +668,7 @@ async function handle(data) {
 document.querySelector('#app').addEventListener('click', (event) => {
   const b = event.target.closest('[data-act]')
   if (!b || b.disabled || !index) return
+  if (b.dataset.act === 'stop') return live?.stop().catch(fail)
   safe(() => handle(b.dataset))
 })
 safe(() => enter(access))

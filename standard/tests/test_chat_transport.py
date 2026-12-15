@@ -1,0 +1,223 @@
+"""Exercise the HTTP wire against a local provider. No live model or credentials."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
+
+import pytest
+
+from dataagent_standard import chat_transport
+from dataagent_standard.chat_transport import chat, chat_probe
+from dataagent_standard.model_settings import Connection
+from dataagent_standard.planner import Clarify
+
+KEY = "test-only-never-log"
+MESSAGES = [{"role": "system", "content": "系统"}, {"role": "user", "content": "测试问题"}]
+ANSWER = '{"choices":[{"message":{"content":"回答"},"finish_reason":"stop"}]}'
+SSE = "text/event-stream; charset=utf-8"
+
+
+@pytest.fixture
+def provider():
+    replies = []
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append((self.path, self.headers, request))
+            reply = replies.pop(0)
+            if callable(reply):
+                reply(self)
+                return
+            status, body, *types = reply
+            self.send_response(status)
+            self.send_header("Content-Type", types[0] if types else "application/json")
+            self.send_header("Content-Length", str(len(body.encode())))
+            if status == 307:
+                self.send_header("Location", "/untrusted")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        connection = Connection(
+            base_url=f"http://127.0.0.1:{server.server_port}/v1/chat/completions/",
+            model="fixture",
+            api_key=KEY,
+        )
+        try:
+            yield connection, replies, calls
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_openai_sse_content_only_and_minimal_request(provider):
+    connection, replies, calls = provider
+    body = (
+        ": heartbeat\r\n\r\n"
+        'data: {"choices":[{"delta":{"role":"assistant","content":null}}]}\r\n\r\n'
+        'data: {"choices":[{"delta":{"reasoning_content":"ignore"}}]}\n\n'
+        'data: {"choices":[{"index":0,"delta":{"content":"答"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":" 复"}}]}\n\n'
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+        'data: {"choices":[],"usage":{}}\n\n'
+        "data: [DONE]\n\n"
+    )
+    replies.append((200, body, SSE))
+    assert chat(connection, MESSAGES) == "答 复"
+    ((path, headers, sent),) = calls
+    assert path == "/v1/chat/completions"
+    assert headers["Authorization"] == "Bearer " + KEY
+    assert headers.get_content_type() == "application/json"
+    assert sent == {"messages": MESSAGES, "model": "fixture", "stream": True}
+
+
+def test_keyless_json_for_streaming_request_nonstreaming_and_probe(provider):
+    connection, replies, calls = provider
+    keyless = connection.model_copy(update={"api_key": ""})
+    replies.extend([(200, ANSWER)] * 3)
+    assert chat(keyless, MESSAGES) == "回答"
+    assert chat(keyless, MESSAGES, stream=False) == "回答"
+    assert chat_probe(keyless) == "回答"
+    assert all("Authorization" not in headers for _, headers, _ in calls)
+    assert calls[1][2]["stream"] is False
+    assert calls[2][2]["messages"] == [{"role": "user", "content": "连接测试。请只回复 OK。"}]
+
+
+@pytest.mark.parametrize(
+    "status,rejection",
+    [
+        (400, '{"error":{"message":"streaming is not supported"}}'),
+        (422, '{"error":{"param":"stream","code":"unsupported_parameter"}}'),
+        (400, '{"detail":"当前模型不支持流式输出"}'),
+        (400, '{"message":"stream=true is not supported"}'),
+    ],
+)
+def test_retry_only_once_after_explicit_stream_rejection(provider, status, rejection):
+    connection, replies, calls = provider
+    replies.extend([(status, rejection), (200, ANSWER)])
+    assert chat(connection, MESSAGES) == "回答"
+    assert [req for _, _, req in calls] == [
+        {"messages": MESSAGES, "model": "fixture", "stream": stream} for stream in (True, False)
+    ]
+
+
+@pytest.mark.parametrize(
+    "status,body,content_type",
+    [
+        (307, KEY, "text/plain"),
+        (401, KEY, "text/plain"),
+        (429, "streaming unsupported", "text/plain"),
+        (400, "unsupported model for upstream", "text/plain"),
+        (422, "stream enabled but invalid model", "text/plain"),
+        (422, '{"message":"invalid input","input":"streaming unsupported"}', "application/json"),
+        (200, r'{"choices":[{"message":{"content":"\ud800"}}]}', "application/json"),
+        (200, '{"choices":[{"message":{"content":"ok","tool_calls":[{}]}}]}', "application/json"),
+        (
+            200,
+            '{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}',
+            "application/json",
+        ),
+        (200, "broken-json", "application/json"),
+        (200, 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n', SSE),
+        (200, 'data: {"error":{"message":"private"}}\n\ndata: [DONE]\n\n', SSE),
+        (200, 'data: {"choices":[{"delta":{"tool_calls":[{}]}}]}\n\ndata: [DONE]\n\n', SSE),
+    ],
+)
+def test_no_redirect_unsafe_retry_partial_action_or_error_echo(
+    provider, status, body, content_type
+):
+    connection, replies, calls = provider
+    replies.extend([(status, body, content_type), (200, ANSWER)])
+    with pytest.raises(Clarify) as caught:
+        chat(connection, MESSAGES)
+    assert len(calls) == 1
+    for private in (KEY, "private", "partial", connection.base_url, "测试问题"):
+        assert private not in str(caught.value)
+
+
+def test_rejected_stream_fallback_is_not_retried(provider):
+    connection, replies, calls = provider
+    replies.extend([(400, "streaming unsupported")] * 2)
+    with pytest.raises(Clarify):
+        chat(connection, MESSAGES)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("content_type", [SSE, "application/json"])
+def test_response_byte_limit(provider, monkeypatch, content_type):
+    connection, replies, _ = provider
+    monkeypatch.setattr(chat_transport, "MAX_RESPONSE_BYTES", 32)
+    replies.append((200, ANSWER, content_type))
+    with pytest.raises(Clarify):
+        chat(connection, MESSAGES)
+
+
+def test_cancel_before_send_and_during_stalled_stream(provider):
+    connection, replies, calls = provider
+    cancel, started, release = Event(), Event(), Event()
+
+    def stall(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", SSE)
+        handler.end_headers()
+        handler.wfile.write(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+        started.set()
+        release.wait(4)
+
+    cancel.set()
+    with pytest.raises(Clarify, match="停止"):
+        chat(connection, MESSAGES, cancel=cancel)
+    assert not calls
+    cancel.clear()
+    replies.append(stall)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(chat, connection, MESSAGES, cancel=cancel)
+        try:
+            assert started.wait(1)
+            cancel.set()
+            with pytest.raises(Clarify, match="停止"):
+                future.result(timeout=1)
+        finally:
+            release.set()
+    assert len(calls) == 1
+
+
+def test_timeout_before_headers_is_sanitized(provider, monkeypatch):
+    connection, replies, calls = provider
+    release = Event()
+    replies.append(lambda handler: release.wait(3))
+    monkeypatch.setattr(chat_transport, "TIMEOUT", 0.2)
+    try:
+        with pytest.raises(Clarify, match="超时"):
+            chat(connection, MESSAGES)
+    finally:
+        release.set()
+    assert len(calls) == 1
+
+
+def test_chunked_sse_multibyte_boundaries_and_multiline_data(provider):
+    connection, replies, _ = provider
+
+    def send_chunks(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", SSE)
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        body = (
+            'data: {"choices":\ndata: [{"delta":{"content":"营业额"}}]}\n\ndata: [DONE]\n\n'
+        ).encode()
+        cut = body.index("业".encode()) + 1
+        for chunk in (body[:cut], body[cut:]):
+            handler.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+        handler.wfile.write(b"0\r\n\r\n")
+
+    replies.append(send_chunks)
+    assert chat(connection, MESSAGES) == "营业额"

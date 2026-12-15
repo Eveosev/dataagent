@@ -16,7 +16,7 @@ export function history(ctx, r) {
   )
 }
 
-export function proof(s, r) {
+export function proof(s, r, preview = false) {
   const m = r.active_metric
   const rows = [r.current, r.prior].filter(Boolean)
   const mark = r.evidence
@@ -31,16 +31,26 @@ export function proof(s, r) {
         (z, i) => `<div class="da-inspection"><strong>${i ? '比较期' : '本期'}　${span(z)}</strong>
       <div>SQL 汇总　${number(z.total.value, 6)}　明细复算　${number(z.check.expected, 6)}</div>
       <div>已匹配 ${z.total.rows} 行 · 有效 ${z.total.used} 行 · 缺失 ${z.check.missing} 行</div>
-      ${btn('evidence', '回查明细', 'table', 'data-scope="' + (i ? 'prior' : 'current') + '"', 'quiet')}</div>`,
+      ${preview ? '' : btn('evidence', '回查明细', 'table', 'data-scope="' + (i ? 'prior' : 'current') + '"', 'quiet')}</div>`,
       )
       .join('')}
     <h3>来源证据</h3>${
       mark
         ? `<p>FDE Harness 已核验并采用字段知识 v${mark.revision}。</p>
       ${s.fde?.handoff ? '<p>字段清单已通过文件级交接核验。此核验仅覆盖字段目录，不代表业务记录完整或口径已获批准。</p>' : ''}<dl><dt>工作记录</dt><dd>${h(mark.work_id)}</dd><dt>知识</dt><dd>${h(mark.knowledge_id)}</dd><dt>证据</dt><dd>${h(mark.evidence)}</dd></dl>`
-        : '<p>本快照只保留本地数据锚点。</p>'
+        : preview
+          ? '<p>这是只读预览。采用结果后可回查明细和来源证据。</p>'
+          : '<p>本快照只保留本地数据锚点。</p>'
     }
-    <div class="da-actions">${btn('sql', '查看查询', 'prompt')}${btn('edit', '调整条件', 'edit')}</div>`)
+    <div class="da-actions">${preview ? '' : btn('sql', '查看查询', 'prompt')}${btn('edit', '调整条件', 'edit')}</div>`)
+}
+
+// The toolbar and row actions address the current view. A prior snapshot's
+// evidence is read-only until the user returns to that analysis.
+export function historicalProof(s, r) {
+  const panel = proof(s, r)
+  panel.querySelectorAll('[data-act]').forEach((button) => button.remove())
+  return panel
 }
 
 export function query(r) {
@@ -79,11 +89,11 @@ export function records(data, scope) {
     ${btn('proof', '分析依据', 'trace')}`)
 }
 
-export function focusPoint(r, p) {
+export function focusPoint(r, p, live) {
   return block(`<h3>${h(label(p))}</h3><dl><dt>本期</dt><dd>${number(p.value, 6)} ${h(unit(r))}</dd>
    ${r.prior ? `<dt>比较期</dt><dd>${number(p.base, 6)}</dd><dt>变化</dt><dd>${pct(p.change)}</dd>` : ''}
    <dt>有效记录</dt><dd>${p.used} / ${p.rows}</dd></dl>
-   ${r.plan.group && !r.plan.bucket && p.label != null ? btn('drill', '只分析该分组', 'search', '', 'primary') : ''}
+   ${r.plan.group && !r.plan.bucket && p.label != null ? (live && p.rows ? btn('focus', '选中并追问', 'spark', '', 'primary') : btn('drill', '只分析该分组', 'search', '', 'primary')) : ''}
    ${btn('proof', '查看分析依据', 'trace')}`)
 }
 

@@ -23,7 +23,8 @@ def app(tmp_path):
         env={
             k: v
             for k, v in os.environ.items()
-            if k not in ("DATAAGENT_ACCESS_TOKEN", "DATAAGENT_MODEL_URL", "DATAAGENT_MODEL")
+            if k != "DATAAGENT_ACCESS_TOKEN"
+            and not k.startswith(("DATAAGENT_DUPLEX_", "DATAAGENT_MODEL"))
         },
     ) as proc:
         try:
@@ -102,6 +103,7 @@ def test_workbench(app):
     button(p, "改为按渠道分组").click()
     expect(p.locator(".da-result h1")).to_have_text("各渠道营收")
     expect(p.locator(".da-hit")).to_have_count(3)
+    button(p, "采用结果").click()
     button(p, "打开结果画布").click()
     expect(p.locator(".da-map-card")).to_have_count(2)
     button(p, "放大").click()
@@ -177,6 +179,14 @@ def test_phone(app):
     assert p.evaluate("document.documentElement.scrollWidth<=390")
     shot(p, "phone")
     button(p, "对话").click()
+    # Live follow-ups stay within the current quarter; ordinary analyses can start fresh.
+    p.get_by_label("数据问题").fill("按月看营收趋势")
+    button(p, "发送").click()
+    expect(p.locator(".da-hit")).to_have_count(3)
+    button(p, "回退").click()
+    expect(p.locator(".da-hit")).to_have_count(6)
+    button(p, "对话").click()
+    p.get_by_label("实时预览").uncheck()
     p.get_by_label("数据问题").fill("按月看营收趋势")
     button(p, "发送").click()
     expect(p.locator(".da-plot .trend")).to_have_count(1)

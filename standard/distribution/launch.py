@@ -26,13 +26,31 @@ def check():
 
     from dataagent_standard.exports import knowledge_zip
     from dataagent_standard.plugins import MintTools
-    from dataagent_standard.workspace import Workspace
+    from dataagent_standard.webapp import create_app
+    from dataagent_standard.workspace import Workspace, public_preview
 
     with TemporaryDirectory() as home, MintTools() as host:
+        app = create_app(Path(home), "offline-self-check-only".ljust(48, "0"))
+        if not any(
+            getattr(r, "path", None) == "/api/analysis/sessions/{sid}/voice" for r in app.routes
+        ):
+            raise SystemExit("实时语音接口自检失败")
+        for asset in [
+            "skylive/orb.svg",
+            "voice-capture.js",
+            "duplex.js",
+            "voice-playback.js",
+            "collaborate.js",
+            "traces.js",
+        ]:
+            if not (root / "web" / asset).is_file():
+                raise SystemExit(f"工作台缺少资源 {asset}")
         w = Workspace(home, host)
         source = w.index()["sources"][0]["id"]
         sample = w.context(source)
         result = w.result(sample["history"][0]["id"])
+        if public_preview(result)["insights"]["top"]["label"] != "华东":
+            raise SystemExit("SkyLive 分析示例自检失败")
         with ZipFile(BytesIO(knowledge_zip(sample))) as skills:
             if skills.testzip() or not skills.read("analysis-runbook/SKILL.md"):
                 raise SystemExit("知识包自检失败")

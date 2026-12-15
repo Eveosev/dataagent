@@ -1,4 +1,6 @@
+@import './traces.css';
 @import './desk.css';
+@import './collaborate.css';
 @import './details.css';
 @import './settings.css';
 :root {
@@ -531,6 +533,28 @@ table.da-grid tbody tr:hover {
   }
   .da-page-title {
     gap: 12px;
+  }
+}
+.da-skylive {
+  flex: none;
+  font-weight: 600;
+}
+@media (max-width: 500px) {
+  .topbar:has(.da-skylive) .crumbs {
+    display: none;
+  }
+  .topbar:has(.da-skylive) .top-actions,
+  .studio-actions:has(.da-skylive) {
+    flex: 1;
+    min-width: 0;
+  }
+  .studio-actions:has(.da-skylive) .da-picker select {
+    min-width: 0;
+    width: 100%;
+  }
+  .da-skylive {
+    margin-left: auto;
+    padding-inline: 9px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,9 @@
 import { icon } from '/studio-ui/studio.js'
 export { icon }
+export const skyIcon = (name) =>
+  `<img class="sky-symbol" alt="" draggable="false" src="/web/skylive/${name}.svg">`
+export const skyBtn = (act, text, glyph, attrs = '', css = '') =>
+  `<button type="button" class="da-btn ${css}" data-act="${act}" ${attrs}>${skyIcon(glyph)}${h(text)}</button>`
 export const h = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,

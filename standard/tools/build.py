@@ -150,6 +150,7 @@ def assemble(stage, target):
                 ".js",
                 ".mjs",
                 ".css",
+                ".svg",
                 ".html",
                 ".toml",
                 ".csv",

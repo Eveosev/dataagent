@@ -176,3 +176,29 @@
     background: #f7faff;
   }
 }
+.da-voice-options summary {
+  cursor: pointer;
+  color: var(--da-blue);
+  font-size: 14px;
+}
+.da-voice-options label {
+  margin-block: 14px 7px;
+}
+.da-duplex-panel .da-form {
+  min-width: 0;
+}
+.da-duplex-panel .da-form select {
+  width: 100%;
+}
+@media (max-width: 510px) {
+  .da-settings-tabs {
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .da-settings-tabs .icon {
+    display: none;
+  }
+  .da-settings-tabs button {
+    font-size: 13px;
+  }
+}

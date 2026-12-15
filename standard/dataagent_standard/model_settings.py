@@ -73,8 +73,14 @@ class ModelDraft(Connection):
 
 
 class ModelSettings:
+    filename = "model.json"
+    schema = Connection
+
+    def same_service(self, previous, candidate):
+        return previous.base_url == candidate.base_url
+
     def __init__(self, home: Path):
-        self.path = home / "model.json"
+        self.path = home / self.filename
         self._lock = RLock()
         self._load()
 
@@ -94,17 +100,17 @@ class ModelSettings:
                     raise ValueError("invalid file")
                 self.needs_key = bool(saved.pop("needs_key", False))
                 use_env = saved.pop("use_environment_key", False)
-                self.current = Connection.model_validate(saved)
+                self.current = self.schema.model_validate(saved)
                 if use_env:
-                    env = Connection.environment()
-                    if env and env.api_key and env.base_url == self.current.base_url:
+                    env = self.schema.environment()
+                    if env and env.api_key and self.same_service(env, self.current):
                         self.current = self.current.model_copy(update={"api_key": env.api_key})
                         self.env_key = True
                     else:
                         self.needs_key = True
                 self.remember = bool(self.current.api_key and not self.env_key)
             else:
-                self.current = Connection.environment()
+                self.current = self.schema.environment()
                 if self.current:
                     self.source = "environment"
                     self.env_key = bool(self.current.api_key)
@@ -149,13 +155,15 @@ class ModelSettings:
                     key
                     or not previous
                     or not previous.api_key
-                    or previous.base_url != draft.base_url
+                    or not self.same_service(previous, draft)
                 ):
                     raise ValueError("地址已变更或密钥不可用，请重新输入 API Key 或选择免密")
                 if self.env_key and draft.remember:
                     raise ValueError("启动环境中的密钥不能写入工作区，请输入自己的 API Key")
                 key = previous.api_key
-            return Connection(base_url=draft.base_url, model=draft.model, api_key=key)
+            return self.schema(
+                **draft.model_dump(exclude={"reuse_key", "remember", "revision"}), api_key=key
+            )
 
     def save(self, draft: ModelDraft):
         with self._lock:

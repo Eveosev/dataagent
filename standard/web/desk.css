@@ -530,3 +530,95 @@ table.da-grid .da-down {
     font-size: 16px;
   }
 }
+.da-live-row,
+.da-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #365589;
+}
+.da-live-row {
+  margin: 4px 21px 0;
+  font-size: 13px;
+  min-height: 25px;
+}
+.da-live-row small {
+  font-size: 12px;
+}
+.da-live-row .da-ai {
+  font-size: 13px;
+  gap: 5px;
+}
+.da-live-row input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+}
+.da-preview-bar {
+  padding: 8px 11px 8px 15px;
+  margin: -6px 0 16px;
+  border-radius: 12px;
+  background: #eef4ff;
+  font-size: 13px;
+}
+.da-preview-bar span,
+.da-composer .da-scope {
+  min-width: 0;
+  max-width: 100%;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.da-preview-bar b {
+  margin-right: 12px;
+}
+.da-preview-bar .da-actions {
+  flex-shrink: 0;
+  gap: 4px;
+}
+.da-composer .da-scope {
+  min-height: 26px;
+  padding: 3px 8px;
+  background: #eef4ff;
+  border-color: #d9e6fa;
+  color: #264f98;
+  margin: 0 0 8px 0;
+  font-size: 12px;
+}
+@media (max-width: 680px) {
+  .da-preview-bar {
+    margin: 0 0 12px;
+    padding: 5px 7px 5px 10px;
+  }
+  .da-preview-bar .da-btn {
+    min-height: 32px;
+    padding: 5px 8px;
+  }
+  .da-preview-bar .icon {
+    display: none;
+  }
+}
+
+.sky-history {
+  border-bottom: 1px solid var(--da-divider);
+  margin-bottom: 18px;
+  padding-bottom: 15px;
+}
+.sky-history .da-message,
+.sky-history + .da-message {
+  margin-bottom: 14px;
+  padding: 8px 14px;
+}
+.sky-history .da-answer,
+.sky-history ~ .da-answer {
+  font-size: 14px;
+  margin-top: 10px;
+}
+.sky-return .da-btn {
+  margin-top: 6px;
+  color: #2454bb;
+  background: #ebf2ff;
+  border-radius: 8px;
+}

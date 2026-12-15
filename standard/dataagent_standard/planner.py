@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .analysis import Plan
+from .analysis import Plan, periods
 from .model_settings import Connection
 from .plugins import host_path
 
@@ -29,19 +29,94 @@ def default_plan(source, metrics):
     return Plan(**measure, group=labels[0] if labels else None)
 
 
-def local_plan(question, source, metrics, previous=None):
+def _spoken_followup(question, source, previous):
+    """Normalize only verifiable corrections and the period already on screen."""
+    text = re.sub(r"\s", "", question)
+    digits = str.maketrans("〇零一二三四五六七八九", "00123456789")
+    stamp = re.match(r"([0-9〇零一二三四五六七八九]{4})年第?([1-4一二三四])季度", text)
+    if stamp:
+        plan = Plan(**previous)
+        span = periods(plan, source)[0]
+        if not span or plan.period != "quarter":
+            raise Clarify("请先核对季度和时间范围")
+        year, month, *_ = map(int, span["start"].split("-"))
+        if (year, (month - 1) // 3 + 1) != tuple(int(v.translate(digits)) for v in stamp.groups()):
+            raise Clarify("所说的季度与当前分析不同，请在编辑器中选择时间范围")
+        text = text[stamp.end() :]
+    correction = re.match(
+        r"(?:不要(?:看)?([^，,。]{1,40})[，,。]|只看([^，,。]{1,40})[，,。]不对[，,。])"
+        r"(?:改看|改成|换成|换|只看)([^，,。！？?!]{1,40})(?=[，,。！？?!]|$)",
+        text,
+    )
+    if correction:
+        old, new = correction[1] or correction[2], correction[3]
+        fields = []
+        for i, c in enumerate(source["columns"]):
+            if c["kind"] == "text" and c["distinct"] <= 50:
+                values = {r[i] for r in source["records"]}
+                if old in values and new in values:
+                    fields.append(c["name"])
+        if old == new or len(fields) != 1:
+            raise Clarify("改口前后的分组无法唯一对应，请明确要看的分组")
+        text = "只看" + new + text[correction.end() :]
+    return re.sub(r"[，。！、？,?!]", "", text)
+
+
+def followup_plan(question, source, metrics, previous, focus):
+    """Resolve deictic references locally, never by inserting row labels into instructions."""
+    text = _spoken_followup(question, source, previous)
+    filters = []
+    if re.search("这个|这一个|这里|这一项", text):
+        if not focus:
+            raise Clarify("请先选中图表或表格中的一项，再说「这个」")
+        field, value = focus.get("field"), focus.get("value")
+        plan = Plan(**previous)
+        columns = {c["name"]: i for i, c in enumerate(source["columns"])}
+        if not field or field != plan.group or plan.bucket or value is None:
+            raise Clarify("选区与当前分组不一致，请重新选择")
+        span = periods(plan, source)[0]
+        # Check the current slice, not just membership in the source dictionary.
+        targets = [(columns[field], value)]
+        for f in plan.filters:
+            i = columns[f.field]
+            targets.append(
+                (i, float(f.value) if source["columns"][i]["kind"] == "number" else f.value)
+            )
+        if not any(
+            all(row[i] == v for i, v in targets)
+            and (not span or span["start"] <= (row[columns[plan.date]] or "") <= span["end"])
+            for row in source["records"]
+        ):
+            raise Clarify("选区不在当前分析范围内，请重新选择")
+        filters.append({"field": field, "value": value})
+        # A spoken dimension must match the selected mark. Never strip unrelated fields.
+        noun = re.escape(field)
+        if field == "区域":
+            noun += "|地区"
+        text = re.sub(rf"(?:高亮的|选中的)?(?:这个|这一个|这里|这一项)(?:{noun})?", "", text)
+    if "本季度" in text or previous.get("period") == "quarter":
+        text = re.sub(
+            r"(?:同时)?(?:保留|和|与)上季度(?:的数据)?(?:作|做|进行)?(?:比较|对比)$", "环比", text
+        )
+        text = text.replace("把本季度", "本季度")
+    text = re.sub("^等等|拆(?:开|分)?$", "", text)
+    text = re.sub("^换(?!成)", "换成", text)
+    return local_plan(text, source, metrics, previous, live_filters=filters)
+
+
+def local_plan(question, source, metrics, previous=None, *, live_filters=None):
     """The recognized subset is explicit. Preserve unrecognized requests for the editor."""
     cols = source["columns"]
     dates = [c["name"] for c in cols if c["kind"] == "date"]
     text = re.sub(r"[\s，。！、？,?!]", "", question)
-    if not text:
+    if not text and not live_filters:
         raise Clarify("请说明想看的指标和分组")
     group = None
     bucket = None
     chart = None
     period = None
     compare = None
-    filters = []
+    filters = list(live_filters or [])
     selected = None
     matches = [m for m in metrics if m["active"] and m["name"] in text]
     matches = [
@@ -149,6 +224,11 @@ def local_plan(question, source, metrics, previous=None):
             )
             for v in values:
                 if v in text:
+                    if live_filters is not None and any(
+                        c["kind"] == "text" and i != j and any(r[i] == v for r in source["records"])
+                        for i, c in enumerate(cols)
+                    ):
+                        raise Clarify("多个字段有相同的值，请明确选择要筛选的字段")
                     filters.append({"field": name, "value": v})
                     text = text.replace(v + name, "").replace(v, "")
     residue = re.sub(
@@ -160,6 +240,13 @@ def local_plan(question, source, metrics, previous=None):
         raise Clarify("有字段或口径尚未明确，请在编辑器里确认指标、分组和筛选条件")
     if not any((selected, group, chart, period, compare, filters)):
         raise Clarify("请说明要调整的维度、指标或筛选条件")
+    if live_filters is not None and selected:
+        # A repeated metric name must not reset the active comparison period.
+        if any(selected.get(k) != previous.get(k) for k in ("op", "field", "subtract")):
+            raise Clarify("实时追问保留当前指标，请在编辑器中核对新口径")
+        if any(f not in previous["filters"] for f in selected.get("filters", [])):
+            raise Clarify("指标口径与当前分析不同，请在编辑器中核对")
+        selected = None
     if selected:
         options = selected
     else:
@@ -171,9 +258,15 @@ def local_plan(question, source, metrics, previous=None):
                 options.pop(key, None)
     if filters:
         updated = {f["field"]: f["value"] for f in options.get("filters", [])}
+        changed = set()
         for f in filters:
-            if f["field"] in updated and updated[f["field"]] != f["value"]:
+            if (
+                (live_filters is None or f["field"] in changed)
+                and f["field"] in updated
+                and updated[f["field"]] != f["value"]
+            ):
                 raise Clarify("筛选与原口径冲突，请手动调整后再运行")
+            changed.add(f["field"])
             updated[f["field"]] = f["value"]
         options["filters"] = [{"field": k, "value": v} for k, v in updated.items()]
     if group:
