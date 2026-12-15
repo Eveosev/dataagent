@@ -2,6 +2,10 @@
 
 DataAgent 可以在本地分析表格、核对业务口径、追溯每个数字的来源。你可以直接打开工作台，也可以在脚本或自己的应用里调用数据处理能力。
 
+**[DataAgent 产品与交互设计 · Figma](https://www.figma.com/design/X41Kfjm3yrrOMY65WvXacA/DataAgent?node-id=6-2)**　·　[SkyLive 交互图](https://www.figma.com/design/X41Kfjm3yrrOMY65WvXacA/DataAgent?node-id=6-3)　·　[播放原型](https://www.figma.com/proto/X41Kfjm3yrrOMY65WvXacA/DataAgent?page-id=2%3A2&node-id=5-13&starting-point-node-id=5%3A13&scaling=scale-down&content-scaling=fixed)
+
+所有模块的设计稿和原型统一维护在这份 Figma 文件中。新增模块时，在同一文件内新建页面并更新「00 · 设计索引与交互图」。SkyLive 原型使用合成订单演示选区追问、语音输入和预览确认，语音与模型反馈均为模拟。
+
 | 你想做什么 | 选择 | 从哪里开始 |
 | --- | --- | --- |
 | 导入订单、用中文提问、查看图表和明细 | **App** · 浏览器工作台 | [启动与部署指南](standard/README.md) |
