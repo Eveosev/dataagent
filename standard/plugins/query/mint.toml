@@ -1,0 +1,19 @@
+[package]
+name = "dataagent/query"
+version = "0.1.0"
+kind = "plugin"
+subkind = "js"
+description = "把已选字段、聚合和筛选编译成只读 SQLite 查询与绑定参数。"
+license = "Apache-2.0"
+
+[requires]
+api = "^0.1"
+flavors = ["std"]
+
+[provides]
+tools = ["data_query"]
+
+[capabilities]
+
+[artifacts]
+layout = "any"

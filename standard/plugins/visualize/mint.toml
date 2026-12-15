@@ -1,0 +1,19 @@
+[package]
+name = "dataagent/visualize"
+version = "0.1.0"
+kind = "plugin"
+subkind = "js"
+description = "生成可渲染的柱图、折线图或表格规格，标明截取和空值。"
+license = "Apache-2.0"
+
+[requires]
+api = "^0.1"
+flavors = ["std"]
+
+[provides]
+tools = ["data_visualize"]
+
+[capabilities]
+
+[artifacts]
+layout = "any"

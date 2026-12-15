@@ -1,0 +1,19 @@
+[package]
+name = "dataagent/validate"
+version = "0.1.0"
+kind = "plugin"
+subkind = "js"
+description = "独立复算指标并区分空值、无数据和数值不一致。"
+license = "Apache-2.0"
+
+[requires]
+api = "^0.1"
+flavors = ["std"]
+
+[provides]
+tools = ["data_validate"]
+
+[capabilities]
+
+[artifacts]
+layout = "any"

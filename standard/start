@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+if [ ! -x "${DATAAGENT_MINT_HOST:-${MINT_HOME:-$HOME/.mint}/cores/0.1.84-std/bin/mint-host}" ]; then
+  cpmos runtime install std@0.1.84
+fi
+uv sync --locked --no-dev --inexact --python 3.12
+.venv/bin/python tools/components.py
+.venv/bin/python tools/catalog.py
+exec .venv/bin/python -B -m dataagent_standard "$@"

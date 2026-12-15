@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "app": {
+    "name": "dataagent/standard",
+    "version": "0.1.0",
+    "kind": "app",
+    "recipe": "mint.toml",
+    "sourceKind": "agent",
+    "start": "./start.sh",
+    "runtime": "0.1.84-std",
+    "components": "components.lock.json",
+    "ui": "local/studio-ui",
+    "plugins": [
+      "dataagent/profile",
+      "dataagent/query",
+      "dataagent/validate",
+      "dataagent/visualize"
+    ]
+  },
+  "plugins": [
+    {
+      "name": "dataagent/profile",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "subkind": "js",
+      "description": "探查单列的类型、缺失与分布，保留前导零。",
+      "license": "Apache-2.0",
+      "path": "plugins/profile",
+      "tools": [
+        "data_profile"
+      ],
+      "sha256": {
+        "mint.toml": "aee72b82be425d27c0ac5b9e9390a40d5e3f22ebd673dbf1566d406a6b779bdb",
+        "dist/index.js": "f4f411171609ad782f823f4287e56816e664f92a1f8818fbaf17021dfc1ec2b9"
+      }
+    },
+    {
+      "name": "dataagent/query",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "subkind": "js",
+      "description": "把已选字段、聚合和筛选编译成只读 SQLite 查询与绑定参数。",
+      "license": "Apache-2.0",
+      "path": "plugins/query",
+      "tools": [
+        "data_query"
+      ],
+      "sha256": {
+        "mint.toml": "2a5738872587a0b2ea93eb572f7420758d600a4a4de5e2fb811108cb47ce26e1",
+        "dist/index.js": "8e4f64a7c98866d3454a1fb3c0751f2f945cda43763050d39249ea0263348d3b"
+      }
+    },
+    {
+      "name": "dataagent/validate",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "subkind": "js",
+      "description": "独立复算指标并区分空值、无数据和数值不一致。",
+      "license": "Apache-2.0",
+      "path": "plugins/validate",
+      "tools": [
+        "data_validate"
+      ],
+      "sha256": {
+        "mint.toml": "443a774a1c9f3f750988816b6b56c925b6459dfd9e4fac5e42c75f25f85121d0",
+        "dist/index.js": "9ce634aedecb921855cd0d02dcc3aa5781b0c657cf7d9c3c7f4f4d19577df92d"
+      }
+    },
+    {
+      "name": "dataagent/visualize",
+      "version": "0.1.0",
+      "kind": "plugin",
+      "subkind": "js",
+      "description": "生成可渲染的柱图、折线图或表格规格，标明截取和空值。",
+      "license": "Apache-2.0",
+      "path": "plugins/visualize",
+      "tools": [
+        "data_visualize"
+      ],
+      "sha256": {
+        "mint.toml": "17aa96b5aa3ef606186122affedc4991b5cf37ae7f04364851e206cd04ee3eb5",
+        "dist/index.js": "90132ff650fadb410f3a80b8c563bdb3e0a65ed40f42402a668f4e5acc4c7b39"
+      }
+    }
+  ]
+}
