@@ -138,3 +138,11 @@ feishu_obj: THaBd1ahRowfMex56mBcKU9Anwh
 > 工作记录的实现方式是怎样的；它跟宿主agent本身的store模块是否独立
 
 > 按照这个方案，写到方案并同步飞书
+
+## 2026-12-15 DataAgent 标准应用与 Studio UI 索引
+
+> https://chatgpt.com/share/6b20b457-a9a8-83ea-a6de-dd8887837fcc; 结合对CLaude Data的调研，我需要基于Studio作为标准前端UI，在此基础上，把DataAgent作为单独产品（kind = app，目前的minthub / AgentCPM Hub也支持），复用整体FDE Harness，Studio，minthub等其他能力；
+> 愿景是，DataAgent提供一系列plugin能力，可以被其他app复用；也可以作为一个单独的产品，可以被部署和直接体验
+> https://github.com/Eveosev/dataagent, 创建一个standard分支，并在此分支上完成开发
+
+> Studio目前没有标准UI包；可以把之前的工作，先做成一个本地索引的包；另外之前的构建不够解耦，你可以单独开一个子Agent，帮我把它重构；并推送到仓库中作为索引；
