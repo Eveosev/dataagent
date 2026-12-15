@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
-from .analysis import Plan, execute
+from .analysis import Plan, compile_query, execute, periods
 from .harness import VERSION, Harness
 from .intake import ingest
 from .planner import Clarify, default_plan, local_plan, model_plan, model_ready
@@ -255,6 +255,14 @@ class Workspace:
             prior = self._prior(db, key, parent)
         try:
             plan = model_plan(question, s) if use_model else local_plan(question, s, metrics, prior)
+            # Never let a missing field silently become the first option in the editor.
+            if use_model:
+                try:
+                    compile_query(self.host, s, plan, periods(plan, s)[0])
+                except (ValueError, OverflowError) as invalid:
+                    raise Clarify(
+                        "模型建议的字段或类型与当前快照不匹配，请选择实际字段"
+                    ) from invalid
         except Clarify as exc:
             return {
                 "review": True,

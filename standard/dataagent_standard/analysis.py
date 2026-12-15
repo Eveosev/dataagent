@@ -170,13 +170,17 @@ def _snapshot(source, db):
     db.execute("PRAGMA query_only=ON")
 
 
-def _run(host, db, source, plan, span):
+def compile_query(host, source, plan, span):
     spec = _bind(source, plan, span)
-    sql = host.call(
+    return host.call(
         "data_query",
         columns=[{"name": c["name"], "kind": c["kind"]} for c in source["columns"]],
         plan=spec,
     )
+
+
+def _run(host, db, source, plan, span):
+    sql = compile_query(host, source, plan, span)
 
     def fetch(key):
         return db.execute(sql[key], sql["params"])

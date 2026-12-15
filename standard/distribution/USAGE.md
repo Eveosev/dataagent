@@ -1,5 +1,7 @@
 # DataAgent 离线包
 
+macOS 可直接双击 DataAgent.command。应用会先自检，再选择空闲端口打开浏览器。
+
 1. 复核归档旁的 SHA-256，解压到一个空目录。在该目录运行 `./install.sh`，核验清单和离线示例。这个命令仅检查当前目录，不修改系统配置。
 2. 运行 `./start.sh --open` 打开本机工作台。若只启动服务，运行 `./start.sh` 并在浏览器打开终端中的完整链接。访问凭据属于本次启动，请勿转发。
 3. 示例订单均为合成数据。新建空工作区可用 `./start.sh --home ~/my-data --no-demo --port 0`。默认目录为 `~/.dataagent-standard`，按 Ctrl+C 停止。

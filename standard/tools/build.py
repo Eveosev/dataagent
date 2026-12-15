@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -135,6 +136,8 @@ def assemble(stage, target):
         shutil.copy2(ROOT / "distribution" / name, stage / name)
     if target == LINUX:
         shutil.copy2(ROOT / "distribution/Dockerfile", stage)
+    else:
+        shutil.copy2(ROOT / "distribution/DataAgent.command", stage)
     for file in ("index.json", "components.lock.json", "package.json"):
         shutil.copy2(ROOT / file, stage)
     for name in ("dataagent_standard", "web", "plugins", "samples", "examples"):
@@ -168,9 +171,21 @@ def package_plugins(out):
         files = list(Path(tmp).glob("*.mint.tar.zst"))
         if len(files) != len(index["plugins"]):
             raise ValueError("插件归档不完整")
-        for file in files:
+        for plugin in index["plugins"]:
+            filename = plugin["name"].replace("/", "-") + "-" + plugin["version"] + ".mint.tar.zst"
+            file = Path(tmp) / filename
+            with file.open("rb") as stream:
+                plugin["artifact"] = {
+                    "filename": filename,
+                    "sha256": file_digest(stream, "sha256").hexdigest(),
+                }
             file.replace(out / file.name)
-    shutil.copy2(ROOT / "index.json", out / "index.json")
+    (out / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n")
+    (out / "SHA256SUMS").write_text(
+        "".join(
+            f"{p['artifact']['sha256']}  {p['artifact']['filename']}\n" for p in index["plugins"]
+        )
+    )
 
 
 def package_app(out, target, builder):
