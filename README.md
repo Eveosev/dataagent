@@ -1,41 +1,147 @@
 # DataAgent
 
-DataAgent / FDE Agent 的能力包、方案与实施记录。狭义 DataAgent 完成单次问答或分析；广义 DataAgent 持续建设并运行数据工作（语义、ontology、质量、评测资产）；FDE Agent 在此之上增加有副作用的动作及其契约、委托审批与交付。当前设计与实施以 [`docs/research/dataagent-2026-11-03/`](docs/research/dataagent-2026-11-03/README.md) 为准，飞书为发布副本。
+DataAgent 可以在本地分析表格、核对业务口径、追溯每个数字的来源。你可以直接打开工作台，也可以在脚本或自己的应用里调用数据处理能力。
 
-在 AgentOS 宿主中挂载于 `domains/dataagent/`；工作约定见 [AGENTS.md](AGENTS.md)。
+| 你想做什么 | 选择 | 从哪里开始 |
+| --- | --- | --- |
+| 导入订单、用中文提问、查看图表和明细 | **App** · 浏览器工作台 | [启动与部署指南](standard/README.md) |
+| 将数据处理、分析或校验放进脚本，读取 JSON 结果 | **CLI** · 命令行 | [命令与参数](packages/capabilities/dataagent-cli/skills/dataagent-cli/SKILL.md) |
+| 在自己的应用里单独使用字段探查、查询、复算或图表 | **Plugin** · 可复用插件 | [插件索引](standard/index.json) · [完整调用示例](standard/examples/other-app.mjs) |
 
-## DataAgent Standard
+下面的源码示例从仓库根目录运行，三个入口可以分别使用。
 
-[直接运行工作台](standard/README.md) · [应用与四个插件的本地索引](standard/index.json) · [架构与复用](docs/dataagent/22%20DataAgent%20标准应用与插件复用.md)
+## App · 分析一份订单表
 
-在已准备好 uv、AgentCPM OS CLI 和 Studio 私仓读取权限的开发机上，运行 `./standard/start --open --port 0`。离线成品自带 Studio、FDE Harness、Mint Host 和示例数据。
+如果已有 `dataagent/standard` 离线包（`kind = "app"`），可在 Apple Silicon Mac 上解压后双击 **`DataAgent.command`**。也可以在解压目录运行 `./install.sh` 自检，再运行 `./start.sh --open --port 0`。[离线包说明](standard/distribution/USAGE.md)
 
-## 布局
+**从源码启动**需要 Git、uv、AgentCPM OS CLI（`cpmos`）和 Studio 私仓读取权限。首次运行会下载依赖，并在浏览器中打开本机工作台。
+
+```sh
+./standard/start --open --port 0
+```
+
+1. 新工作区自带 [1,728 条合成订单](standard/samples/orders.csv)，无需模型密钥。打开「分析本季度各区域营收及环比变化」，应看到第三季度营收 **8,436,758 元**，环比增长 **22.45%**。
+2. 追问「改为按渠道分组」。点「明细」检查订单，点「SQL」查看查询和参数。换用自己的数据时，点「导入数据」选择 CSV、Excel、JSON 或 SQLite 文件。
+3. 如需使用兼容 OpenAI 的模型，`standard` 分支可在左下角「设置 → 模型 API」填写地址、模型名和密钥，测试并保存。`main` 支持通过启动环境变量配置，详见[运行指南](standard/README.md)。勾选模型后，工作台将本次问题和字段结构发给模型，待你确认计划后在本地执行。
+
+<details>
+<summary>查看工作台截图</summary>
+
+![工作台左侧展示提问与追问，右侧展示六个区域的季度营收及环比](docs/dataagent-盘点材料/standard/workbench.png)
+
+</details>
+
+## CLI · 在脚本里处理数据
+
+在刚克隆的仓库中，用 **uv 和 Python 3.12** 就能列出数据层命令、合并重复的订单条件。首次运行会安装依赖。
+
+```sh
+uv run --frozen --python 3.12 --project packages/capabilities/dataagent-data \
+  python -m dataagent_data.interfaces.cli list
+
+uv run --frozen --python 3.12 --project packages/capabilities/dataagent-data \
+  python -m dataagent_data.interfaces.cli run normalize_precondition_references \
+  --set-json 'conditions=[
+    {"condition_id":"a","text":"订单已支付"},
+    {"condition_id":"b","text":" 订单已支付 "}
+  ]'
+```
+
+第二条命令返回 JSON。看到 `"status": "ok"` 和 `"mapping": {"b": "a"}`，表示条件 `b` 已合并到 `a`。脚本可读取 `data` 获取结果，或按 `result_path` 打开完整记录。
+
+如果 **Mint 项目**已安装 `dataagent/cli` 和对应的能力包，请在该项目根目录运行以下命令。前两行生成统一入口并准备环境，之后按已安装的层选择命令。
+
+```sh
+./.mint/packages/dataagent/cli@*/bin/dataagent link
+./dataagent setup
+
+./dataagent data list   # 文件解析、字段画像和业务规则
+./dataagent app list    # 指标绑定、SQL 和报告
+./dataagent gov list    # 访问判定和结果校验
+```
+
+要执行上面的去重操作，用 `./dataagent data run` 替换 `python -m dataagent_data.interfaces.cli run`，保留操作名和参数。这里的 `app` 是命令行的应用层，浏览器工作台由 `./standard/start` 启动。[CLI 环境准备与诊断](packages/capabilities/dataagent-cli/README.md)
+
+## Plugin · 给自己的应用加一项能力
+
+四个 JavaScript 插件（`kind = "plugin"`）均可独立使用。宿主应用负责数据读取、权限检查和查询执行。
+
+| 插件 | 工具名 | 输入 → 输出 |
+| --- | --- | --- |
+| [dataagent/profile](standard/plugins/profile/) | `data_profile` | 一列数据 → 类型、缺失数、不同值数量和样例 |
+| [dataagent/query](standard/plugins/query/) | `data_query` | 字段清单和分析计划 → 只读 SQLite 查询及绑定参数 |
+| [dataagent/validate](standard/plugins/validate/) | `data_validate` | 明细、汇总方式和待核对的数值 → 复算结果及是否一致 |
+| [dataagent/visualize](standard/plugins/visualize/) | `data_visualize` | 标签、数值和图表类型 → 数据点与坐标范围 |
+
+使用 **Node.js 22.12 或更高版本**可以直接调用插件。下面用带前导零的订单编号检查类型识别，无需启动 App 或安装 Mint。
+
+```sh
+node --input-type=module - <<'JS'
+import { run as profile } from './standard/plugins/profile/dist/index.js'
+const { kind, rows, missing, distinct } = profile({ values: ['001', '001', '002', null] })
+console.log({ kind, rows, missing, distinct })
+JS
+```
+
+预期输出为 `{ kind: 'text', rows: 4, missing: 1, distinct: 2 }`。执行 `node standard/examples/other-app.mjs` 可查看四个插件如何配合，输出的柱状图数据中 A 组得分为 15。
+
+要在 **Mint 项目**中单独安装字段探查插件，先将 `DATAAGENT_REPO` 设为本仓库的绝对路径，再到已信任的宿主项目根目录执行以下命令。
+
+```sh
+mkdir -p vendor/dataagent
+cp -R "$DATAAGENT_REPO/standard/plugins/profile" vendor/dataagent/
+mint --offline add ./vendor/dataagent/profile
+```
+
+安装后，宿主可通过 Mint Host 调用 `data_profile`，输入为 `{"values":["001","001","002",null]}`。[独立安装与调用测试](standard/tests/test_distribution.py)
+
+## 开发与参考
+
+[产品架构与分工](docs/dataagent/22%20DataAgent%20标准应用与插件复用.md) · [项目文档](docs/dataagent/README.md) · [验证记录](docs/dataagent-盘点材料/standard/README.md) · [开发约定](AGENTS.md)
+
+<details>
+<summary>仓库结构与能力包</summary>
+
+狭义 DataAgent 负责单次问答和分析。广义 DataAgent 持续维护数据语义、业务对象、质量规则和评测资产。FDE Agent 在这些能力上完成现场接入、操作审批与交付。详见[术语与总览](docs/dataagent/00%20术语与总览.md)。
+
+在 AgentOS 宿主中，仓库挂载于 `domains/dataagent/`。本页插件示例用 `mint 0.1.60` 和标准版 Mint Host 验证。上游源码核对基线为 `agent-kernel@cdac61a44bc0be3a1b7390477fbe876ab823d8e4`，应用实际依赖见[组件锁](standard/components.lock.json)和 [Mint 锁文件](standard/mint.lock)。
+
+### 布局
 
 ```text
+standard/                            独立 App、示例数据和四个 JS 插件
 packages/capabilities/dataagent-*/   能力包（见下表）
 docs/research/dataagent-2026-11-03/  当前设计、方案、实施与评审记录、Catalog、tools/build.py
 docs/research/dataagent-*/           调研与历史版本
 docs/research/fde-agent-2026-11-02/  FDE Agent 基础模块
 docs/design/dataagent-*-v0.1/        历史设计
-workspace/                           本地运行数据（忽略）；benchmark 原始数据在 workspace/benchmark-data/
+workspace/                           本地运行数据（Git 忽略），benchmark 原始数据在 workspace/benchmark-data/
 ```
 
-## 能力包
+### 能力包
 
 | 包 | 类型 | 内容 | 方案 |
 | --- | --- | --- | --- |
 | `dataagent-contracts` | Python 库 | 第 0 层契约类型（pydantic）与生成的 JSON Schema | 05 |
-| `dataagent-runtime` | Python 库 | 三层共用运行时：`invoke`、注册表、存储端口与适配器、`InferencePort`、DA12.1 复检钩子 | 08 §2 |
-| `dataagent-data` | Mint bundle | 数据层 S0 32 项原子；MCP 与 CLI 入口 | 06 |
+| `dataagent-runtime` | Python 库 | 三层共用的 `invoke`、注册表、存储端口与适配器、`InferencePort`、DA12.1 复检钩子 | 08 §2 |
+| `dataagent-data` | Mint bundle | 提供 32 项数据层基础操作及 MCP 与 CLI 入口 | 06 |
 | `dataagent-application` | Mint bundle | 执行应用层 S0 13 项原子 | 07 |
 | `dataagent-governance` | Mint bundle | 评测与治理层 S0 6 项原子 | 08 |
-| `dataagent-cli` | Mint 静态包 | 统一 `dataagent` CLI 分发器 | 12 |
-| `dataagent-ocr` | Python 库 + CLI + SKILL | OCR 提供方：OpenAI 兼容端点、隔离 venv 本地引擎、自定义 worker；测试调用与固定、质量监测与重选 | 13 |
+| `dataagent-cli` | Mint bundle | 统一 `dataagent` CLI 分发器 | 12 |
+| `dataagent-ocr` | Python 库 + CLI + SKILL | 对接兼容 OpenAI 的端点、本地引擎与自定义 worker，支持质量监测与重选 | 13 |
 | `dataagent-s0` | Mint preset | 组合三个 bundle 与 CLI 的 S0 工作区 | 08 §8 |
+| `dataagent-intake` | Mint preset | 组合本地数据源接入、工作台、命令行和运维能力 | [预设清单](packages/capabilities/dataagent-intake/mint.toml) |
+| `dataagent-workbench` | Mint bundle | 多源接入和业务对象映射工作台 | [使用说明](packages/capabilities/dataagent-workbench/README.md) |
+| `dataagent-ontology` | Python 库 | 业务对象和关系的定义与校验 | [源码](packages/capabilities/dataagent-ontology/) |
+| `dataagent-operations` | Mint bundle | 本地 API 探查与可恢复的工作流 | [使用说明](packages/capabilities/dataagent-operations/README.md) |
 | `dataagent-scenarios` | 仅测试 | 跨层链路与端到端场景测试 | 08 §8 |
 
-## 设计（Pluggable DataAgent）
+</details>
+
+<details>
+<summary>设计、实施方案与评审记录</summary>
+
+### 设计（Pluggable DataAgent）
 
 | 文档 | 内容 | 飞书 |
 | --- | --- | --- |
@@ -49,7 +155,7 @@ workspace/                           本地运行数据（忽略）；benchmark 
 | [总 Catalog](docs/research/dataagent-2026-11-03/catalog/atomic-capability-catalog.json) | 458 项原子的编号、operation、源码文件、切片、S0 闭环族 | [多维表格](https://modelbest.feishu.cn/base/AjY0bNRutawmZ0s62MZcUSmQn4f) |
 | [FDE Agent 六个基础模块](docs/research/fde-agent-2026-11-02/README.md) | 环境接入、动作本体、动作契约、委托与审批、现场上下文、证据与验收 | — |
 
-## 实施方案与记录
+### 实施方案与记录
 
 | 文档 | 内容 |
 | --- | --- |
@@ -68,7 +174,12 @@ workspace/                           本地运行数据（忽略）；benchmark 
 | [统一 CLI 建设方案](docs/research/dataagent-2026-11-03/12-unified-cli-build-plan.md) | `dataagent-cli` 实施方案与 `12-cli-build/` 记录索引 |
 | [OCR 组件方案](docs/research/dataagent-2026-11-03/13-ocr-component-plan.md) | `dataagent-ocr`：提供方类型、固定与重选规则、凭据、外发、依赖型引擎安装、数据层接入；记录在 `13-ocr-build/` |
 
-## 调研
+</details>
+
+<details>
+<summary>调研与历史版本</summary>
+
+### 调研
 
 | 文档 | 内容 |
 | --- | --- |
@@ -77,7 +188,7 @@ workspace/                           本地运行数据（忽略）；benchmark 
 | [自适应检索调研 · 2026-10-31](docs/research/dataagent-retrieval-2026-10-31/README.md) | 检索充分性与停止、行业实践、方法与论文、代码模式 |
 | [线上 Pluggable DataAgent 评估 · 2026-11-02](docs/research/dataagent-2026-11-02/online-r1024-review.md) | 飞书 r1024 的优劣势、问题清单与修订 R1–R8 |
 
-## 历史版本（不作为当前基线）
+### 历史版本（不作为当前基线）
 
 | 文档 | 内容 | 被替代为 |
 | --- | --- | --- |
@@ -87,3 +198,5 @@ workspace/                           本地运行数据（忽略）；benchmark 
 | [DataAgent 数据层接口与代码结构草案 · v0.1](docs/design/dataagent-data-layer-v0.1/README.md) | 51 个能力组、160 项原子（基线 r1022） | 数据层 |
 | [DataAgent 分层设计总导航 · v0.1](docs/design/dataagent-design-v0.1/README.md) | 18 个模块、434 项原子（基线 r1022） | 总规划与 01–04 |
 | [v0.2 冻结](docs/research/dataagent-2026-11-02/sources/freeze-v0.2-2026-11-03/) | 飞书六篇导出、总 Catalog 全部记录、`manifest.json` | — |
+
+</details>

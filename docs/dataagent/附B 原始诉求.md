@@ -152,3 +152,7 @@ feishu_obj: THaBd1ahRowfMex56mBcKU9Anwh
 > 你把DataAgent在本机启动一下，我体验一下；默认的DataAgent里，要提供用户配置模型API的能力
 
 > 从产品看，应该是，左下角有一个同一的「设置」页面，里面可以配置
+
+## 2026-12-15 GitHub 首页使用说明
+
+> github中的首页，需要分类介绍，app怎么用，cli怎么用，plugin怎么用，
