@@ -4,7 +4,7 @@ title: 22 DataAgent 标准应用与插件复用
 answers: DataAgent 怎样独立交付，其他应用怎样只复用数据能力
 status: standard 分支本地验证，待人工体验
 date: 2026-12-15
-baseline: Eveosev/dataagent@35b0d689573d65e95e1fe1a26fa207166234a25b
+baseline: Eveosev/dataagent@1ebd9ca37cdf24f3cbca297a51eb43a7471ce02b
 studio: Eveosev/agentcpm-studio@0420f468dcbbdde483c0598ef56e493ceecb5970
 kernel: agent-kernel@f9ae1faf3020e6e1a782ef2938db7cf9da00af4a
 ---
@@ -44,7 +44,7 @@ flowchart TB
 
 1. **连接与探查。** 复用仓库已有文件和数据库探针。用户选择文件或 SQLite 表后保留来源版本、字段概况和原始记录锚点。整表无法完整读取时停止汇总。
 2. **建立上下文。** FDE 对字段清单执行 `work_start → observe_import → work_assess → knowledge_record → handoff`。分析时复核交接物，再通过 `knowledge_recall → knowledge_resolve → knowledge_adopt` 固定使用的知识版本。文件级交接只覆盖这份清单。
-3. **问数与澄清。** 本地规则可识别常见聚合、筛选、时间和追问。可选模型只提出结构化计划。遇到歧义时展示编辑器，由用户确认字段和计算方式。
+3. **问数与澄清。** 本地规则可识别常见聚合、筛选、时间和追问。从「设置 → 模型 API」接入兼容 OpenAI 的模型服务。勾选「使用模型」后，将问题和字段结构发给模型生成计划，数据行留在本地。遇到歧义时展示编辑器，由用户确认字段和计算方式。
 4. **执行与复核。** 查询插件生成分组、合计和明细三条只读 SQL，筛选值单独绑定。复核插件从明细复算合计，对照匹配行数和非空行数。左侧对话保留问题，右侧展示结果，画布可比较多次分析。
 5. **确认与纠错。** 用户保存名称、单位、适用范围及回归预期。同名修改保留历史版本，撤销后停止复用。更新数据源时，即便结构相同，也要在新快照重跑和确认。
 6. **交付。** HTML 和 CSV 面向业务读者。Knowledge Skill（来源和企业口径）与 Runbook Skill（可跨来源复用的分析步骤）可一起导出。知识包包含字段、筛选值和回归预期，不包含原始明细。输入文件内容不得作为操作指令执行。
@@ -68,10 +68,11 @@ flowchart TB
 
 | 实现 | 入口 |
 | --- | --- |
-| Studio 与结果画布 | `web/app.js:21`、`web/map.js:6` |
+| Studio 与结果画布 | `web/app.js:25`、`web/map.js:6` |
+| 设置与模型连接 | `web/settings.js:55`、`dataagent_standard/webapp.py:190`、`dataagent_standard/model_settings.py:75`、`dataagent_standard/planner.py:220` |
 | 数据观测与交接 | `dataagent_standard/intake.py:224`、`dataagent_standard/harness.py:60`、`dataagent_standard/harness.py:152` |
-| 插件加载、计划与执行 | `dataagent_standard/plugins.py:29`、`dataagent_standard/workspace.py:251`、`dataagent_standard/analysis.py:216` |
-| 确认、撤销、回归和导出 | `dataagent_standard/workspace.py:379`、`dataagent_standard/workspace.py:411`、`dataagent_standard/workspace.py:428`、`dataagent_standard/exports.py:104` |
+| 插件加载、计划与执行 | `dataagent_standard/plugins.py:29`、`dataagent_standard/workspace.py:256`、`dataagent_standard/analysis.py:216` |
+| 确认、撤销、回归和导出 | `dataagent_standard/workspace.py:388`、`dataagent_standard/workspace.py:420`、`dataagent_standard/workspace.py:437`、`dataagent_standard/exports.py:104` |
 | 独立打包与成品校验 | `tools/build.py:164`、`tools/build.py:191`、`tools/bundle.py:35` |
 | 上游成品约束与目录哈希 | agent-kernel 的 `kernel/crates/mint-manifest/src/validate.rs:574`、`kernel/crates/mint-manifest/src/layout.rs:208`、`kernel/crates/mint-pack/src/archive.rs:167` |
 

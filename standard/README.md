@@ -34,7 +34,23 @@ cd standard
 3. 使用“编辑条件”调整汇总、扣减、筛选或时间口径。确认后保存名称、单位、业务说明和对应的回归用例。在“业务口径”页可以评测、撤销或导出 Skills。
 4. 切换到自己的文件。支持 CSV、TSV、扁平 JSON 对象数组、JSONL、单工作表 XLSX 和 SQLite 普通表。多表 SQLite 需要选择一张表。更新文件会创建独立快照，结构相同的旧口径可重新核对，结构变化则隔离。
 
-本地问数支持已有口径、字段、聚合、分组、等值筛选、趋势和比较周期。无法确定字段或计算方式时进入条件编辑器。可选的模型入口使用 `cpmrt` 生成计划。启动前设置 `DATAAGENT_MODEL_URL`、`DATAAGENT_MODEL` 和按需设置的 `DATAAGENT_MODEL_KEY`，在对话框勾选模型后只发送本次问题、列名、类型和计划格式。请先核对模型地址及问题内容。计划需要人工核对，原始数据行不随请求发送。
+本地问数支持已有口径、字段、聚合、分组、等值筛选、趋势和比较周期。无法确定字段或计算方式时进入条件编辑器。
+
+### 在设置页配置模型
+
+1. 打开左下角「设置 → 模型 API」。手机从底栏进入。填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 API Key。免密服务可留空。支持 HTTPS，以及本机 `127.0.0.1`、`localhost` 和 `[::1]` 上的 HTTP。容器内的本机指容器自身。
+2. 按服务商给出的路径填写，例如 `https://api.example.com/v1`。粘贴以 `/chat/completions` 结尾的完整地址也可以。使用裸域名时不会自动添加 `/v1`。密钥请填入独立的输入框。
+3. 「测试连接」通过 AgentCPM 的 `cpmrt` 发送一条固定消息，不使用当前数据，也不保存更改。测试和模型问数均可能产生费用。点「保存配置」后立即生效。
+4. 返回工作台，勾选「使用模型」再发出问题。系统会发送本次问题、字段名、类型和计划格式。原始数据行和分析历史留在本地。核对模型建议的字段、条件与口径后再运行分析。
+5. 打开「设置 → 能力与版本」可查看组件和插件。原 `#platform` 链接仍可用。
+
+![模型设置](../docs/dataagent-盘点材料/standard/model-settings.png)
+
+**密钥保存与清除**
+
+- 地址和模型名称保存在工作区。默认只在本次服务运行期间保留密钥，刷新浏览器可继续使用。重启后需补充密钥。勾选「在此工作区记住密钥」会将密钥以明文写入工作区的 `model.json`，文件权限为 `0600`。请保护该目录及备份。
+- 已设置的密钥不回传给浏览器。地址不变时，密钥输入框留空可沿用原密钥。更改地址需重新输入密钥。可勾选「不使用密钥」切换为免密，或在「清除配置」中二次确认后移除工作区配置。
+- 仍可使用启动环境变量 `DATAAGENT_MODEL_URL`、`DATAAGENT_MODEL` 和可选的 `DATAAGENT_MODEL_KEY`。工作区配置优先，清除后恢复启动配置。沿用环境密钥时只保存引用，地址变更后需要重新配置。
 
 ## 3. 在其他应用复用
 
@@ -104,7 +120,7 @@ docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp \
 ```sh
 .venv/bin/python -m pytest
 .venv/bin/python -m ruff check dataagent_standard tools distribution tests
-DA_BROWSER_CHANNEL=chrome .venv/bin/python -m pytest tests/browser.py
+DA_BROWSER_CHANNEL=chrome .venv/bin/python -m pytest tests/browser.py tests/browser_model.py
 DATAAGENT_TEST_IMAGE=dataagent-standard:local .venv/bin/python -m pytest tests/container.py
 ```
 

@@ -146,3 +146,9 @@ feishu_obj: THaBd1ahRowfMex56mBcKU9Anwh
 > https://github.com/Eveosev/dataagent, 创建一个standard分支，并在此分支上完成开发
 
 > Studio目前没有标准UI包；可以把之前的工作，先做成一个本地索引的包；另外之前的构建不够解耦，你可以单独开一个子Agent，帮我把它重构；并推送到仓库中作为索引；
+
+## 2026-12-15 默认应用的模型设置
+
+> 你把DataAgent在本机启动一下，我体验一下；默认的DataAgent里，要提供用户配置模型API的能力
+
+> 从产品看，应该是，左下角有一个同一的「设置」页面，里面可以配置
