@@ -70,7 +70,8 @@ export class Duplex {
     }
     socket.onclose = () => this.fail('语音连接已关闭，可重新连接或改用文字。')
     socket.onerror = () => this.fail('无法建立实时连接，请重新打开本机工作区。')
-    this.timeout = setTimeout(() => this.fail('连接超时，请检查服务地址与协议。'), 32000)
+    const timeout = this.config.protocol === 'agentcpm-o5' ? 162000 : 32000
+    this.timeout = setTimeout(() => this.fail('连接超时，请检查服务地址与协议。'), timeout)
   }
 
   async capture({ input_rate, output_rate }) {
@@ -170,6 +171,12 @@ export class Duplex {
       case 'notice':
         this.handlers.notice(message.message)
         break
+      case 'caption':
+        if (this.ready && !this.muted) this.handlers.caption(message.text)
+        break
+      case 'echo':
+        if (this.ready && !this.muted && !document.hidden) this.handlers.echo(message.text, message.id)
+        break
       case 'speech':
         this.selection = this.snapshot()
         this.waiting = false
@@ -210,6 +217,7 @@ export class Duplex {
 
   interrupt(reason = 'stop') {
     if (this.closed) return
+    this.handlers.caption('')
     const response = this.playback?.id
     const played_ms = this.playback?.stop() || 0
     this.waiting = false

@@ -65,17 +65,26 @@ cd standard
 | 服务协议 | 地址示例 | 输入和反馈 |
 | --- | --- | --- |
 | [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-websocket/) | `wss://host/v1/realtime` | 24 kHz PCM16。默认使用 `analyze_view` 工具，按原调用 ID 回填处理状态。填入转写模型后改用最终转写。可选授权回传已核验的结果摘要，可能包含分组和金额。 |
+| MiniCPM-o 4.5 · DGX Spark（AgentCPM O5） | `ws://127.0.0.1:8045/agentcpm` | O5 v4 语音入口。每秒一帧 16 kHz 单声道 Float32，返回 24 kHz 语音和模型字幕。仅连接本机隧道。 |
 | [MiniCPM-o · OpenBMB Realtime](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs-app/content/docs/en/realtime-api/overview.md) | `wss://host/v1/realtime?mode=audio` | `session.init` / `input.append`。16 kHz 浮点音频输入，24 kHz 输出。仅勾选共享图表才会切到 `mode=video`。 |
-| [MiniCPM-o · 原生 Demo](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs/en/api/duplex.md) | `wss://host/ws/duplex` | `prepare` / `audio_chunk`。每次自动生成会话 ID。两种 MiniCPM-o 协议均由服务端决定实际模型，设置中的名称用于本地识别。 |
+| [MiniCPM-o · 原生 Demo](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs/en/api/duplex.md) | `wss://host/ws/duplex` | `prepare` / `audio_chunk`。每次自动生成会话 ID。原生 Demo 和 OpenBMB Realtime 由服务端决定实际模型，设置中的名称用于本地识别。 |
 | [vLLM-Omni · Duplex](https://github.com/vllm-project/vllm-omni/blob/main/docs/serving/realtime_duplex_api.md) | `wss://host/v1/realtime?duplex=1` | 按模型名建立会话，要求服务声明连续输入与打断能力，支持 16 kHz 输入、24 kHz 输出的 PCM16 配置。 |
+
+#### 使用自部署的 MiniCPM-o 4.5
+
+1. 在运行 DataAgent 服务的机器上按部署说明打开 SSH 隧道。`curl --noproxy '*' http://127.0.0.1:8045/health` 应返回 `ready=true`、`busy=false`、`mode=full_duplex`。网页试讲、原生 WebSocket 和 O5 共用一个会话名额，单次最长 10 分钟。
+2. 在 **设置 → 实时语音** 选 **MiniCPM-o 4.5 · DGX Spark**。地址和 `MiniCPM-o-4_5-Q4_K_M` 自动填入。测试会校验模型名称、音频格式和会话握手。无需 API Key。使用非默认端口时改成本机映射端口。这里不接收图表、工具调用或自选音色。
+3. 在 **SkyLive → 浮标 → 麦克风** 检查识别方式。安装了中文听写资源的 macOS 26 及以上版本可使用[系统离线听写](https://developer.apple.com/videos/play/wwdc2025/277/)。可用时默认勾选，确认开麦后才处理声音。DGX 继续接收声音并返回语音。DataAgent 根据本机听写的最终文字试算，结果由工作台核验。
+4. 未开启听写时，DGX 返回的是模型自己说的话。复述可能遗漏「只看这个」等限定词。浮标会展示复述，核对后点 **确认试算** 或 **修改文字**。本机听写不可用时，可另选浏览器同步听写。静音会丢弃未完成的输入，并以全零音频维持连接。结束通话后释放会话。
+5. 从源码运行时，可在装有 macOS 26 或以上 SDK 的 Apple Silicon Mac 执行 `.venv/bin/python tools/build.py dictation`，再启动应用。macOS 成品构建时自动检测 SDK。未编入听写组件、系统不支持或缺少中文资源时，应用不会自行下载资源。
 
 **语音与数据范围**
 
 - 全双工需要提供相应 WebSocket 接口。只提供 `/chat/completions` 时仍可文字提问和使用浏览器听写。未配实时服务时点麦克风，确认「开始听写」，可先修改最终文字再发送。中间字幕不会执行。
-- MiniCPM-o 和 vLLM-Omni 接入按受限复述模式工作。工作台仅提取模型以「你问的是，…」完整复述的问题。模型未按约定复述时请改用文字，或在浏览器支持时单独勾选「浏览器同步听写」。语音识别和模型复述都可能出错，请核对预览。
+- OpenBMB Realtime、原生 Demo 和 vLLM-Omni 按受限复述模式工作。工作台仅提取模型以「你问的是，…」完整复述的问题。模型未按约定复述时请改用文字，或在浏览器支持时单独勾选「浏览器同步听写」。语音识别和模型复述都可能出错，请核对预览。
 - 如需听到核验后的数字，可在原生双工会话开始前勾选「通过浏览器朗读讲解」，此时浏览器朗读本地结果，替代模型复述的声音。浏览器听写和朗读可能使用在线服务。开启协作分析模型时，识别的问题也会走上面的分析模型接口。
-- 连续对话会持续向所选语音服务发送声音。可在 MiniCPM-o 会话开始前选择共享当前图表。只发当前应用中可见的柱状图或折线图及标题，可能包含数值、分组和选区。无摄像头、桌面或其他应用采集。图表共享、同步听写均需逐次勾选。
-- 密钥默认仅留在进程内，服务重启后需要重填。主动勾选记住密钥时会明文保存到工作区 `duplex.json`（权限 `0600`）。也可在启动前设置 `DATAAGENT_DUPLEX_URL`、`DATAAGENT_DUPLEX_MODEL`、`DATAAGENT_DUPLEX_PROTOCOL`（`openai`、`minicpm`、`minicpm-legacy` 或 `vllm`）和可选的 `DATAAGENT_DUPLEX_KEY`。OpenAI 可额外设置 `DATAAGENT_DUPLEX_VOICE`、`DATAAGENT_DUPLEX_TRANSCRIPTION`。
+- 连续对话会持续向所选语音服务发送声音。可在 OpenBMB Realtime 和原生 Demo 会话开始前选择共享当前图表。只发当前应用中可见的柱状图或折线图及标题，可能包含数值、分组和选区。无摄像头、桌面或其他应用采集。图表共享、同步听写均需逐次勾选。
+- 密钥默认仅留在进程内，服务重启后需要重填。主动勾选记住密钥时会明文保存到工作区 `duplex.json`（权限 `0600`）。也可在启动前设置 `DATAAGENT_DUPLEX_URL`、`DATAAGENT_DUPLEX_MODEL`、`DATAAGENT_DUPLEX_PROTOCOL`（`openai`、`agentcpm-o5`、`minicpm`、`minicpm-legacy` 或 `vllm`）和可选的 `DATAAGENT_DUPLEX_KEY`。OpenAI 可额外设置 `DATAAGENT_DUPLEX_VOICE`、`DATAAGENT_DUPLEX_TRANSCRIPTION`。
 
 ### 实时预览与追踪记录
 
@@ -173,6 +182,8 @@ docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp \
 .venv/bin/python -m pytest
 .venv/bin/python -m ruff check dataagent_standard tools distribution tests
 DA_BROWSER_CHANNEL=chrome .venv/bin/python -m pytest tests/browser*.py
+# 可选，需本机中文听写和空闲的真实 DGX 隧道。新建临时工作区，使用系统合成的四句中文，不打开设备麦克风。
+DATAAGENT_DGX_LIVE=1 DA_BROWSER_CHANNEL=chrome .venv/bin/python -m pytest -s tests/dgx_live.py
 # 可选，100 轮本机交互和 100 轮乱序改口。使用模拟回调和静音音频，不含模型推理及物理设备耗时。
 DA_BROWSER_CHANNEL=chrome .venv/bin/python -m pytest -s tests/benchmark_skylive.py
 DATAAGENT_TEST_IMAGE=dataagent-standard:local .venv/bin/python -m pytest tests/container.py

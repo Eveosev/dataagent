@@ -82,7 +82,7 @@ SYNTHETIC = """(() => {
 })()"""
 
 
-def start_audio(page, config):
+def start_audio(page, config, *, use_model_echo=False):
     page.add_init_script(SYNTHETIC)
     assert page.request.post(urljoin(page.url, "/api/settings/duplex"), data=config).ok
     page.reload()
@@ -92,6 +92,9 @@ def start_audio(page, config):
     button(page, "启动 SkyLive").click()
     button(page, "展开 SkyLive").click()
     button(page, "语音输入").click()
+    local = page.locator(".da-co [name=local_dictation]")
+    if use_model_echo and local.is_visible():
+        local.uncheck()
     assert page.evaluate("simMic.captures") == 0
     button(page, "开始连续对话").click()
     expect(button(page, "静音麦克风")).to_be_visible(timeout=10000)
@@ -364,3 +367,76 @@ def test_sidecar_only_final_text_is_traced_and_model_echo_is_ignored(app):
         kinds = [e["kind"] for e in events]
         assert kinds.count("voice_question") == 1 and kinds.count("accepted") == 1
         assert "只看华南" not in str(events)
+
+
+def test_dgx_spark_preset_uses_local_tunnel_without_key_or_video(app):
+    from test_voice_o5 import PROFILE, dgx
+
+    p = app
+    nav(p, "设置")
+    button(p, "实时语音").click()
+    form = p.locator("#duplex-settings")
+    protocol = form.locator("[name=protocol]")
+    form.locator("[name=api_key]").fill(KEY)
+    protocol.select_option(PROFILE["protocol"], timeout=1500)
+    expect(form.locator("[name=base_url]")).to_have_value(PROFILE["base_url"])
+    expect(form.locator("[name=model]")).to_have_value(PROFILE["model"])
+    expect(form.locator("[name=api_key]")).to_be_hidden()
+    expect(form.locator("[name=api_key]")).to_have_value("")
+    expect(form.locator("[name=remember]")).to_be_hidden()
+    expect(form).to_contain_text("SSH")
+    shot(p, "dgx-setup")
+    protocol.select_option("openai")
+    expect(form.locator("[name=base_url]")).to_have_value("")
+    expect(form.locator("[name=api_key]")).to_be_visible()
+    protocol.select_option(PROFILE["protocol"])
+    with dgx() as (cfg, events, closed):
+        form.locator("[name=base_url]").fill(cfg["base_url"])
+        button(form, "测试连接").click()
+        expect(form.locator(".da-connection-result")).to_contain_text("握手成功")
+        expect(form.locator(".da-connection-result")).to_contain_text("AgentCPM O5")
+        assert closed.wait(1)
+        button(form, "保存配置").click()
+        expect(p.locator(".da-duplex-panel .da-tag")).to_have_text("已配置")
+        button(p, "模型 API").click()
+        expect(p.locator("#model-settings [name=base_url]")).to_have_value("")
+        nav(p, "分析工作台")
+        button(p, "启动 SkyLive").click()
+        button(p, "展开 SkyLive").click()
+        button(p, "语音输入").click()
+        expect(p.locator(".da-co-permission")).to_contain_text("10 分钟")
+        expect(p.locator(".da-co [name=video]")).to_be_hidden()
+        shot(p, "dgx-permit")
+        button(p, "暂不开启").click()
+        assert events == ["health", "session.init", "session.close"]
+
+
+def test_dgx_turn_boundary_and_private_live_captions(app):
+    from test_voice_o5 import AUDIO, dgx, unit
+
+    def active(read, send):
+        unit(read, send, 0)
+        send("response.spoken.delta", unit_index=0, steps=[{"text": "你问的是，哪个区域"}])
+        send("response.spoken.delta", unit_index=0, audio=AUDIO, sample_rate=24000)
+        unit(read, send, 1)
+        send("response.spoken.delta", unit_index=1, steps=[{"text": "营收最高？"}])
+        send("response.spoken.delta", unit_index=1, audio=AUDIO, sample_rate=24000)
+        unit(read, send, 2)
+        send("response.spoken.end", unit_index=2, reason="turn_eos")
+
+    p = app
+    with dgx(active) as (cfg, _, closed):
+        start_audio(p, cfg, use_model_echo=True)
+        reply = p.locator(".da-co-reply")
+        expect(reply).to_contain_text("你问的是，哪个区域")
+        expect(reply).not_to_contain_text("27.4%")
+        expect(reply).to_contain_text("请核对模型复述")
+        expect(reply).not_to_contain_text("27.4%")
+        shot(p, "dgx-review")
+        button(p, "确认试算").click()
+        expect(reply).to_contain_text("27.4%")
+        assert p.evaluate("simMic.rate===24000 && simMic.starts===2")
+        button(p, "结束连续对话").click()
+        assert closed.wait(3)
+        assert p.evaluate("simMic.track.readyState") == "ended"
+        expect(reply).not_to_contain_text("你问的是")

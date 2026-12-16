@@ -10,6 +10,7 @@ from contextlib import AsyncExitStack, suppress
 from fastapi import WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
+from . import local_dictation
 from .voice_gateway import VoiceError, decode, open_gateway
 from .voice_stream import VoiceStream
 from .workspace import Conflict, Missing
@@ -28,6 +29,21 @@ async def watch(stream, token, revision):
         await asyncio.sleep(0.5)
         stream.session.ws.duplex.active(revision)
         await asyncio.to_thread(check, stream.session, token)
+
+
+async def o5_clock(stream):
+    """Keep the model listening even during playback, permission prompts and local mute."""
+    up = stream.up
+    size = up.input_rate * 2
+    deadline = time.monotonic() + 1
+    while True:
+        await asyncio.sleep(max(0, deadline - time.monotonic()))
+        stream.check_active()
+        # A disabled mic sends only padding. Its listen acknowledgement still matters.
+        chunk = b"" if stream.muted else bytes(up.buffer[:size])
+        del up.buffer[:size]
+        await up.send_chunk(chunk.ljust(size, b"\0"), stream.epoch, muted=stream.muted)
+        deadline = max(deadline + 1, time.monotonic() + 0.95)
 
 
 async def listen(stream):
@@ -51,6 +67,8 @@ async def listen(stream):
                 raise VoiceError("音频流不连续，请重新开启。")
             last, last_time = seq, timestamp
             if not stream.muted:
+                if stream.listener:
+                    stream.listener.feed(data[8:])
                 await stream.up.append(data[8:], stream.epoch)
             continue
         text = packet.get("text", "")
@@ -80,6 +98,8 @@ async def listen(stream):
             stream.muted = event["muted"]
             if stream.muted:
                 stream.up.buffer.clear()
+                if stream.listener:
+                    stream.listener.reset()
             stream.trace("voice_mute", decision="暂停采音" if stream.muted else "恢复采音")
         elif kind == "image" and stream.up.video:
             raw = decode(event["data"], multiple=1, limit=128_000)
@@ -91,10 +111,12 @@ async def listen(stream):
             raise VoiceError("实时控制事件无效。")
 
 
-async def negotiate(stack, peer, config, video):
+async def negotiate(stack, peer, config, video, dictation):
     # No client media is valid before ready. A close or disconnect should also
     # release a queued provider session, without waiting for its handshake timer.
-    opening = asyncio.create_task(stack.enter_async_context(open_gateway(config, video=video)))
+    opening = asyncio.create_task(
+        stack.enter_async_context(open_gateway(config, video=video, dictation=dictation))
+    )
     incoming = asyncio.create_task(peer.receive())
     try:
         done, _ = await asyncio.wait((opening, incoming), return_when=asyncio.FIRST_COMPLETED)
@@ -111,11 +133,13 @@ async def relay(peer, session, options):
     revision = options["revision"]
     video = options.get("video", False)
     sidecar = options.get("sidecar", False)
+    local = options.get("local_dictation", False)
     if (
         options.get("type") != "start"
         or not isinstance(revision, str)
         or type(video) is not bool
         or type(sidecar) is not bool
+        or type(local) is not bool
     ):
         raise VoiceError("实时连接请求无效。")
     config = session.ws.duplex.active(revision)
@@ -123,24 +147,43 @@ async def relay(peer, session, options):
         raise VoiceError("该实时协议已接管听写，不能同时开启浏览器同步听写。")
     if video and config.protocol not in ("minicpm", "minicpm-legacy"):
         raise VoiceError("当前协议未开启图表图像能力。")
+    if local and (
+        sidecar
+        or config.protocol != "agentcpm-o5"
+        or not await asyncio.to_thread(local_dictation.available)
+    ):
+        raise VoiceError("本机中文听写不可用，请取消勾选后重试。")
     token = secrets.token_hex(16)
     with session.lock:
         session.voice_token = token
         session.voice_input = None
     await asyncio.to_thread(check, session, token)
     async with AsyncExitStack() as stack:
-        provider = await negotiate(stack, peer, config, video)
+        provider = await negotiate(stack, peer, config, video, local or sidecar)
         await asyncio.to_thread(check, session, token)
         session.ws.duplex.active(revision)
         stream = VoiceStream(
-            session, provider, peer, token=token, revision=revision, sidecar=sidecar
+            session,
+            provider,
+            peer,
+            token=token,
+            revision=revision,
+            sidecar=sidecar,
+            listener=local_dictation.Listener() if local else None,
         )
         stream.trace("voice_open", decision="已连接语音和图表" if video else "已连接语音")
-        await stream.emit("ready", **provider.capabilities())
+        caps = provider.capabilities()
+        if local:
+            caps["route"] = "local_dictation"
+        await stream.emit("ready", **caps)
         jobs = [
             asyncio.create_task(task)
             for task in (listen(stream), stream.provider(), watch(stream, token, revision))
         ]
+        if provider.o5:
+            jobs.append(asyncio.create_task(o5_clock(stream)))
+        if stream.listener:
+            jobs.append(asyncio.create_task(stream.listener.run(stream)))
         try:
             done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
             for job in done:

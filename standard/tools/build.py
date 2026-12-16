@@ -131,6 +131,36 @@ def runtime(work, stage, target, wheel):
     )
 
 
+def build_dictation(stage, *, required=False):
+    """Bundle optional on-device Mandarin dictation without a dependency on Xcode at runtime."""
+    sdk = 0
+    if sys.platform == "darwin":
+        try:
+            version = subprocess.check_output(
+                ["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True
+            )
+            sdk = int(version.split(".")[0])
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            pass
+    if sdk < 26:
+        if required:
+            raise SystemExit("编译本机中文听写需要 macOS 和 macOS 26 或以上 SDK")
+        print("当前 SDK 无法编译本机中文听写，保留 DGX 模型复述与浏览器听写。")
+        return
+    dest = stage / "bin/dataagent-dictation"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    run(
+        "xcrun",
+        "swiftc",
+        "-O",
+        "-target",
+        "arm64-apple-macosx13.0",
+        "native/Dictation.swift",
+        "-o",
+        dest,
+    )
+
+
 def assemble(stage, target):
     for name in ("launch.py", "install.sh", "start.sh", "USAGE.md"):
         shutil.copy2(ROOT / "distribution" / name, stage / name)
@@ -138,6 +168,7 @@ def assemble(stage, target):
         shutil.copy2(ROOT / "distribution/Dockerfile", stage)
     else:
         shutil.copy2(ROOT / "distribution/DataAgent.command", stage)
+        build_dictation(stage)
     for file in ("index.json", "components.lock.json", "package.json"):
         shutil.copy2(ROOT / file, stage)
     for name in ("dataagent_standard", "web", "plugins", "samples", "examples"):
@@ -226,7 +257,7 @@ def package_app(out, target, builder):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["plugins", "app"])
+    p.add_argument("mode", choices=["plugins", "app", "dictation"])
     p.add_argument(
         "--target", choices=[MAC, LINUX], default=MAC if sys.platform == "darwin" else LINUX
     )
@@ -234,7 +265,9 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, default=ROOT / "out")
     args = p.parse_args()
     destination = args.out.resolve()
-    if args.mode == "plugins":
+    if args.mode == "dictation":
+        build_dictation(ROOT / ".local", required=True)
+    elif args.mode == "plugins":
         package_plugins(destination / "plugins")
     else:
         package_app(destination, args.target, args.builder_image)

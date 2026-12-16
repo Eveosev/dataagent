@@ -19,19 +19,20 @@ def question(value):
     return value.strip()
 
 
-def repeated_question(text):
+def repeated_question(text, *, review=False):
     """An assistant caption isn't a user transcript. Accept only the requested echo form."""
-    prefix = "你问的是"
-    if not text.strip().startswith(prefix):
+    text = text.strip()
+    prefix = re.match(r"[你您]想?问的是" if review else "你问的是", text)
+    if not prefix:
         return None
-    payload = text.strip()[len(prefix) :].lstrip("，,:： ").removesuffix("。").strip()
+    payload = text[prefix.end() :].lstrip("，,:： ").removesuffix("。").strip()
     if (payload[:1], payload[-1:]) in (("“", "”"), ("「", "」"), ('"', '"')):
         payload = payload[1:-1].strip().removesuffix("。")
-    if prefix in payload or re.search(r"[。！!；;\n]|[？?].", payload):
+    if not re.search(r"\w", payload) or re.search(r"[你您]想?问的是|[。！!；;\n]|[？?].", payload):
         return None
     value = question(payload)
     if value and not re.search(
-        r"保存|确认|采用|删除|导出|运行|执行|授权|进入|打开|退出|回退|结束协作", value
+        r"保存|确认|采用|删除|导出|运行|执行|授权|进入|打开|退出|回退|退回|撤销|结束协作", value
     ):
         return value
     return None
@@ -54,10 +55,11 @@ class Output:
 
 
 class VoiceStream:
-    def __init__(self, session, gateway, peer, *, token, revision, sidecar=False):
+    def __init__(self, session, gateway, peer, *, token, revision, sidecar=False, listener=None):
         self.token, self.revision = token, revision
         self.session, self.up, self.peer = session, gateway, peer
         self.sidecar = sidecar
+        self.listener = listener
         self.epoch = self.serial = self.counter = 0
         self.retired = None
         self.output = None
@@ -153,6 +155,8 @@ class VoiceStream:
         ):
             raise VoiceError("打断序号无效。")
         self.epoch = epoch
+        if self.listener:
+            self.listener.reset(keep_speech=reason == "speech")
         self.stale_logged = False
         if reason == "speech" and self.retired and self.retired.serial == serial:
             # Both VADs detected the same interruption. Keep the newer input.
@@ -170,7 +174,10 @@ class VoiceStream:
             self.gate.stop(out.serial)
         self.blocked = True
         self.up.force_listen = True
-        self.up.buffer.clear()
+        # Barge-in stops the old speaker, but O5 still needs the whole microphone
+        # second, including words captured before the browser detected speech.
+        if not (self.up.o5 and reason == "speech"):
+            self.up.buffer.clear()
         self.trace(
             "voice_interrupt",
             played_ms=played if type(played) is int else 0,
@@ -236,10 +243,17 @@ class VoiceStream:
             format="f32" if self.up.native else "pcm16",
         )
 
-    async def propose(self, text, *, call=None):
+    async def propose(self, text, *, call=None, review=False):
         text = question(text)
         if not text or self.muted:
             return
+        decision = "交给工作台校验"
+        if self.listener:
+            decision = "本机离线听写"
+        elif self.sidecar:
+            decision = "浏览器最终听写"
+        elif review:
+            decision = "模型复述待核对"
         self.counter += 1
         with self.session.lock:
             if self.session.status in ("closed", "adopted"):
@@ -247,12 +261,12 @@ class VoiceStream:
             self.trace(
                 "voice_question",
                 input_id="Q" + str(self.counter),
-                decision="浏览器最终听写" if self.sidecar else "交给工作台校验",
+                decision=decision,
                 tool="analyze_view" if call else "",
             )
             self.pending = (self.last_voice, self.epoch, text, call)
             self.session.voice_input = (self.last_voice, text)
-        await self.emit("question", id=self.last_voice, text=text)
+        await self.emit("echo" if review else "question", id=self.last_voice, text=text)
 
     async def resolved(self, identifier, op):
         if not self.pending or self.pending[:2] != (identifier, self.epoch):
@@ -310,9 +324,10 @@ class VoiceStream:
         if response is not None and response.get("status") != "completed":
             return self.stale()
         if self.up.protocol != "openai":
-            if out.text and not self.sidecar:
-                if text := repeated_question(out.text):
-                    await self.propose(text)
+            if out.text and not (self.sidecar or self.listener):
+                review = bool(self.up.o5)
+                if text := repeated_question(out.text, review=review):
+                    await self.propose(text, review=review)
                 else:
                     await self.emit(
                         "notice", message="没有识别到明确的问题，可用文字追问或启用同步听写。"
@@ -348,13 +363,29 @@ class VoiceStream:
         if self.up.session_id and event.get("session_id", self.up.session_id) != self.up.session_id:
             return self.stale()
         source = event.get("input_id")
-        if source is not None and self.up.input_epochs.get(source) != self.epoch:
-            return self.stale()
         kind = event.get("kind")
+        if source is not None:
+            epoch, muted = self.up.input_state.get(source, (None, False))
+            if epoch != self.epoch:
+                return self.stale()
+            if muted:
+                # A forced listen is the barge-in boundary. Discard any delayed
+                # media from silence, even if the microphone has since resumed.
+                if kind == "listen":
+                    self.blocked = False
+                return
         if event.get("is_listen") or kind == "listen":
             if self.output and event.get("response_id") and self.output.key != event["response_id"]:
                 return self.stale()
-            await self.complete()
+            if (
+                self.up.o5
+                and self.output
+                and self.output.text
+                and not (self.listener or self.sidecar)
+            ):
+                await self.emit("caption", text="")
+            if event.get("completed", True):
+                await self.complete()
             self.blocked = False
             self.output = None
             return
@@ -372,6 +403,8 @@ class VoiceStream:
             return self.stale()
         if kind == "text" or legacy:
             out.text = (out.text + event.get("text", ""))[:1100]
+            if self.up.o5 and event.get("text") and not (self.listener or self.sidecar):
+                await self.emit("caption", text=out.text[:500])
         data = event.get("audio_data") if legacy else event.get("audio")
         if data:
             await self.audio(data, None, event)
@@ -383,7 +416,7 @@ class VoiceStream:
             event = await self.up.receive()
             self.check_active()
             kind = event["type"]
-            if self.muted:
+            if self.muted and not self.up.o5:
                 continue
             if (seq := event.get("server_event_seq")) is not None:
                 if type(seq) is not int or seq <= self.server_seq:
@@ -391,6 +424,11 @@ class VoiceStream:
                     continue
                 self.server_seq = seq
             if self.up.native:
+                if self.up.o5:
+                    event = self.up.o5.translate(event)
+                    if event:
+                        await self.native_event(event)
+                    continue
                 if kind in ("result", "response.output.delta"):
                     await self.native_event(event)
                 continue

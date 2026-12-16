@@ -8,9 +8,14 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from pydantic import Field, field_validator, model_validator
 
+from . import local_dictation
 from .model_settings import Connection, ModelSettings
 
-Protocol = Literal["openai", "minicpm", "minicpm-legacy", "vllm"]
+Protocol = Literal["openai", "minicpm", "minicpm-legacy", "vllm", "agentcpm-o5"]
+
+
+class VoiceError(ValueError):
+    """Only locally chosen, non-sensitive diagnostics cross the API boundary."""
 
 
 class DuplexConnection(Connection):
@@ -42,7 +47,16 @@ class DuplexConnection(Connection):
 
     @model_validator(mode="after")
     def validate_options(self):
-        query = parse_qs(urlsplit(self.base_url).query)
+        url = urlsplit(self.base_url)
+        if self.protocol == "agentcpm-o5":
+            if url.hostname not in ("127.0.0.1", "localhost", "::1") or url.path not in (
+                "",
+                "/agentcpm",
+            ):
+                raise ValueError("DGX Spark 请填写本机 SSH 隧道的 /agentcpm 地址")
+            if self.api_key:
+                raise ValueError("DGX Spark 通过本机 SSH 隧道连接，无需 API Key")
+        query = parse_qs(url.query)
         expected = {
             "minicpm": {"mode": ["audio"]},
             "vllm": {"duplex": ["1"]},
@@ -59,6 +73,10 @@ class DuplexConnection(Connection):
         url = urlsplit(self.base_url)
         base = f"{'wss' if url.scheme in ('https', 'wss') else 'ws'}://{url.netloc}"
         path = url.path.rstrip("/")
+        if self.protocol == "agentcpm-o5":
+            if video:
+                raise ValueError("DGX Spark 仅支持语音，无法共享图表")
+            return base + "/agentcpm"
         if self.protocol == "minicpm-legacy":
             path = path.removesuffix("/{session_id}").removesuffix("/ws/duplex")
             sid = ("omni_" if video else "audio_duplex_") + secrets.token_hex(12)
@@ -111,8 +129,14 @@ class DuplexSettings(ModelSettings):
                 voice=c.voice if c else "",
                 transcription=c.transcription if c else "",
                 share_summary=bool(c and c.share_summary),
+                local_dictation=bool(
+                    c and c.protocol == "agentcpm-o5" and local_dictation.available()
+                ),
             )
 
     def public(self):
         state = self.state()
-        return {k: state[k] for k in ("protocol", "model", "revision", "ready", "share_summary")}
+        return {
+            k: state[k]
+            for k in ("protocol", "model", "revision", "ready", "share_summary", "local_dictation")
+        }

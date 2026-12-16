@@ -1,11 +1,17 @@
 import { h, icon, badge, call } from './common.js'
 import { platform } from './pages.js'
 
+const dgxModel = 'MiniCPM-o-4_5-Q4_K_M'
 const protocols = {
   openai: [
     'OpenAI Realtime',
     'wss://api.example.com/v1/realtime',
     '填写服务根地址、/v1 或完整的实时地址。模型 ID 会加入连接参数。',
+  ],
+  'agentcpm-o5': [
+    'MiniCPM-o 4.5 · DGX Spark（AgentCPM O5）',
+    'ws://127.0.0.1:8045/agentcpm',
+    '请保持本机 SSH 隧道连接。仅支持语音，无需密钥。同时只能进行一通对话，每通最长 10 分钟。',
   ],
   minicpm: [
     'MiniCPM-o · OpenBMB Realtime',
@@ -41,7 +47,7 @@ function voiceOptions(s) {
 
 const voiceHelp = `<dt>接入流程</dt><dd>选择实时协议，填写服务地址、模型名称和可选密钥。测试握手后保存，返回分析工作台。</dd>
   <dt>开始连续对话</dt><dd>点击 SkyLive 浮标，再点击麦克风并确认。可边听边说，静音、插话或随时结束。后台和弹窗会关闭麦克风。</dd>
-  <dt>模型能力</dt><dd>OpenAI 默认使用分析工具。原生双工服务通过受限复述识别问题，也可单独授权浏览器同步听写。普通 Chat Completions 服务可以在「模型 API」中使用。</dd>
+  <dt>模型能力</dt><dd>OpenAI 默认使用分析工具。DGX Spark 只返回模型的语音和字幕。支持本机中文听写的 Mac 可直接识别提问，使用模型复述时需先核对。也可单独授权浏览器同步听写。</dd>
   <dt>数据边界</dt><dd>测试只交换会话配置，服务商可能计费。连续对话会向该地址传输声音。默认不发送图表和数据行。预览需手动采用。</dd>`
 
 function connectionForm(s, duplex) {
@@ -65,7 +71,7 @@ function connectionForm(s, duplex) {
             spellcheck="false" autocapitalize="off"></label>
           <label class="da-setting-check" hidden><input name="keyless" type="checkbox">不使用密钥</label>
         </div>
-        <div>
+        <div class="da-key-storage">
           <label class="da-setting-check"><input type="checkbox" name="remember" ${s.remember ? 'checked' : ''}>在此工作区记住密钥</label>
           <small class="da-storage"></small>
         </div>
@@ -157,17 +163,32 @@ export function settings(root, state, runtime, safe, updated, showPlatform = fal
     }
     const sameService = () =>
       f.base_url.value.trim() === s.base_url && (!duplex || f.protocol.value === s.protocol)
+    let previous = s.protocol
+    const dgx = () => duplex && f.protocol.value === 'agentcpm-o5'
     function sync() {
-      const same = sameService()
       if (duplex) {
         const [, example, description] = protocols[f.protocol.value]
+        if (previous !== f.protocol.value) {
+          if (dgx() || previous === 'agentcpm-o5') {
+            f.base_url.value = dgx() ? example : ''
+            f.model.value = dgx() ? dgxModel : ''
+            f.api_key.value = ''
+            f.remember.checked = false
+          }
+          previous = f.protocol.value
+        }
+        form.querySelector('.da-key').hidden = dgx()
+        form.querySelector('.da-key-storage').hidden = dgx()
         f.base_url.placeholder = example
         form.querySelector('.da-address-hint').textContent = description
         form.querySelector('.da-voice-options').hidden = f.protocol.value !== 'openai'
-        f.model.placeholder = f.protocol.value.startsWith('minicpm')
-          ? '如 MiniCPM-o-4.5'
-          : '填写服务商提供的模型 ID'
+        f.model.placeholder = dgx()
+          ? dgxModel
+          : f.protocol.value.startsWith('minicpm')
+            ? '如 MiniCPM-o-4.5'
+            : '填写服务商提供的模型 ID'
       }
+      const same = sameService()
       const keep = s.has_key && same && !f.api_key.value
       f.keyless.parentElement.hidden = !(keep || (s.needs_key && same && !f.api_key.value))
       if (f.keyless.parentElement.hidden) f.keyless.checked = false
@@ -197,7 +218,7 @@ export function settings(root, state, runtime, safe, updated, showPlatform = fal
     const draft = () => ({
       base_url: f.base_url.value.trim(),
       model: f.model.value.trim(),
-      api_key: f.api_key.value,
+      api_key: dgx() ? '' : f.api_key.value,
       reuse_key: s.has_key && sameService() && !f.api_key.value && !f.keyless.checked,
       ...(duplex ? { protocol: f.protocol.value } : {}),
       ...(duplex && f.protocol.value === 'openai'
@@ -218,11 +239,19 @@ export function settings(root, state, runtime, safe, updated, showPlatform = fal
         const data = clear ? { revision: s.revision } : draft()
         const controls = [...form.elements].filter((e) => !e.disabled)
         controls.forEach((e) => (e.disabled = true))
-        message(probe ? `正在测试${probe}…` : '正在更新配置…')
+        message(
+          probe && dgx()
+            ? '正在检查隧道并连接 DGX Spark，首次加载可能需要两分钟…'
+            : probe
+              ? `正在测试${probe}…`
+              : '正在更新配置…',
+        )
         try {
           const next = await call('settings/' + service + (action ? '/' + action : ''), data)
           if (probe && duplex) {
-            const method = { tool: '分析工具', transcription: '服务端转写', repeat: '受限复述' }[next.route]
+            const method = dgx()
+              ? 'AgentCPM O5 语音'
+              : { tool: '分析工具', transcription: '服务端转写', repeat: '受限复述' }[next.route]
             message(
               `握手成功。输入 ${next.input_rate / 1000} kHz，输出 ${next.output_rate / 1000} kHz，${method}。尚未发送音频或保存更改。`,
               'success',

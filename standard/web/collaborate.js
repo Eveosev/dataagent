@@ -68,6 +68,7 @@ function markup(platform) {
     <div class="sky-pop da-co-permission" hidden>
       <div class="sky-pop-title"></div><p></p>
       <label class="sky-option" hidden><input type="checkbox" name="video">共享当前图表与选区（含分组、数值）</label>
+      <label class="sky-option" hidden><input type="checkbox" name="local_dictation">用这台 Mac 离线听写中文问题</label>
       <label class="sky-option" hidden><input type="checkbox" name="sidecar">浏览器同步听写，可能使用在线服务</label>
       <div class="sky-row">${control('cancel-mic', '暂不开启', '', '暂不开启')}
         ${control('listen', '开始听写', 'microphone', '开始听写')}
@@ -335,11 +336,17 @@ export class Collaborator {
 
   refreshReply() {
     const node = this.reply
-    const copy = this.partial || this.text
+    const copy = this.partial || this.echo?.text || this.text
     node.hidden = !copy || !!this.permission || !!this.menu
     node.classList.toggle('sky-guidance', !!this.anchor && !this.partial)
     if (node.hidden) {
       node.replaceChildren()
+      return
+    }
+    if (this.echo && !this.partial) {
+      node.innerHTML = `<b>请核对模型复述</b><div>${h(copy)}</div>
+        <div class="sky-row"><button data-co="edit-echo">修改文字</button><button data-co="accept-echo">确认试算</button></div>`
+      node.title = ''
       return
     }
     const card = this.partial ? null : this.card
@@ -359,18 +366,25 @@ export class Collaborator {
     const provider = this.platform.duplex
     pop.querySelector('p').textContent =
       (duplex
-        ? '麦克风会持续向 ' + provider.model + ' 发送声音。可随时插话，识别的问题自动试算，采用后才保存。'
+        ? '麦克风会持续向 ' + provider.model + ' 发送声音。可随时插话，采用后才保存。'
         : '浏览器可能使用在线语音服务。听写后先核对文字，再由你发送。') +
       (this.remote?.checked ? '已启用协作模型，问题也会发送至该模型。' : '')
     const chart = pop.querySelector('[name=video]')
+    const local = pop.querySelector('[name=local_dictation]')
     const sidecar = pop.querySelector('[name=sidecar]')
     chart.checked = sidecar.checked = false
+    local.checked = duplex && !!provider.local_dictation
+    local.parentElement.hidden = !local.checked
     chart.parentElement.hidden =
       !duplex || !provider.protocol.startsWith('minicpm') || !document.querySelector('.da-chart svg')
-    sidecar.parentElement.hidden = !duplex || provider.protocol === 'openai' || !this.voice.canListen
+    sidecar.parentElement.hidden =
+      !duplex || !!provider.local_dictation || provider.protocol === 'openai' || !this.voice.canListen
     if (duplex && provider.share_summary) pop.querySelector('p').textContent += '允许回传已核验的结果摘要。'
     if (duplex && provider.protocol !== 'openai') {
-      pop.querySelector('p').textContent += '默认只识别模型按约定复述的问题。'
+      pop.querySelector('p').textContent +=
+        provider.protocol === 'agentcpm-o5'
+          ? '每通最长 10 分钟。听写的问题自动试算，未启用听写时需先核对模型复述。'
+          : '默认只识别模型按约定复述的问题。'
       if (this.read.checked)
         pop.querySelector('p').textContent += '将通过浏览器朗读核验结果，可能使用在线语音服务。'
     }
@@ -464,6 +478,20 @@ export class Collaborator {
         return this.audio?.mute()
       case 'disconnect':
         return this.disconnect()
+      case 'accept-echo': {
+        const echo = this.echo
+        if (!this.audio || !echo) return
+        this.clearReply()
+        if (this.audio.snapshot() !== echo.snapshot) return this.message('选区或图表已变化，请确认后再问。')
+        return this.audio.question(echo.text, echo.id)
+      }
+      case 'edit-echo': {
+        const text = this.echo?.text
+        if (!text) return
+        this.halt()
+        this.transcribed = true
+        return this.expand(text)
+      }
       case 'approve': {
         const proposal = this.review
         this.review = null
@@ -494,6 +522,8 @@ export class Collaborator {
     const audio = this.audio
     if (!audio) return
     this.audio = null
+    this.partial = ''
+    this.echo = null
     this.voice.silence()
     this.playing = false
     this.audioState = ''
@@ -524,13 +554,27 @@ export class Collaborator {
             this.clearReply()
           },
           question: (q, id) => this.ask(q, 'audio', id),
+          caption: (text) => {
+            this.echo = null
+            this.partial = text ? '模型字幕 · ' + text : ''
+            this.refresh()
+          },
+          echo: (text, id) => {
+            this.clearReply()
+            this.echo = { text, id, snapshot: audio.snapshot() }
+            this.refresh()
+          },
           notice: (msg) => this.message(msg),
           error: (msg) => {
             this.disconnect()
             this.message(msg)
           },
         },
-        { video: this.find('[name=video]').checked, sidecar: this.find('[name=sidecar]').checked },
+        {
+          video: this.find('[name=video]').checked,
+          sidecar: this.find('[name=sidecar]').checked,
+          local_dictation: this.find('[name=local_dictation]').checked,
+        },
       ))
       await audio.start()
     } catch {
@@ -540,12 +584,14 @@ export class Collaborator {
   }
 
   clearReply() {
+    this.echo = null
     this.unmark()
     this.card = this.anchor = this.text = null
     this.refresh()
   }
 
   message(text) {
+    this.echo = null
     this.card = this.anchor = null
     this.text = text
     this.refresh()
