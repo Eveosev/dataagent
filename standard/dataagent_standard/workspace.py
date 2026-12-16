@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
@@ -19,6 +20,7 @@ from .intake import ingest
 from .model_settings import ModelSettings
 from .planner import Clarify, default_plan, followup_plan, local_plan, model_plan
 from .plugins import ROOT
+from .sheet_store import SheetRows
 
 
 class Missing(LookupError):
@@ -73,7 +75,7 @@ def _check_measure(plan, baseline):
 
 
 def _metadata(source):
-    return {k: v for k, v in source.items() if k not in ("records", "anchors")}
+    return {k: v for k, v in source.items() if k not in ("records", "anchors", "_sheet")}
 
 
 def _head(result):
@@ -161,23 +163,26 @@ class Workspace:
             self._save_metric(db, metric)
             self._run(db, s, case["question"], plan, None, "example")
 
-    def _source(self, name, body, table, previous):
-        s = ingest(self.host, name, body, uid(), table)
+    def _source(self, name, body, table, previous, db=None):
+        s = ingest(self.host, name, body, uid(), table, db=db)
         s.update(created=now(), demo=False, previous=previous, fde=self.harness.observe(s))
         return s
 
     @staticmethod
     def _save_source(db, s):
+        snapshot = (
+            {"sheet": s["_sheet"]} if "_sheet" in s else {k: s[k] for k in ("records", "anchors")}
+        )
         db.execute(
             "INSERT INTO sources VALUES(?,?,?)",
-            (s["id"], encode(_metadata(s)), encode({k: s[k] for k in ("records", "anchors")})),
+            (s["id"], encode(_metadata(s)), encode(snapshot)),
         )
 
     def add_source(self, name, body, table=None, previous=None):
         with self.lock, self._db() as db:
             if previous:
                 old = self._meta(db, previous)
-            s = self._source(name, body, table, previous)
+            s = self._source(name, body, table, previous, db)
             if previous:
                 s["compatible"] = old["schema"] == s["schema"]
                 s["candidates"] = (
@@ -193,10 +198,13 @@ class Workspace:
         return _lookup(db, "SELECT meta FROM sources WHERE id=?", key)
 
     def _load(self, db, key):
-        return {
-            **self._meta(db, key),
-            **_lookup(db, "SELECT snapshot FROM sources WHERE id=?", key),
-        }
+        source = self._meta(db, key)
+        snapshot = _lookup(db, "SELECT snapshot FROM sources WHERE id=?", key)
+        if "sheet" in snapshot:
+            source["records"] = SheetRows(self.path, key, source["columns"], snapshot["sheet"])
+        else:
+            source.update(snapshot)
+        return source
 
     @staticmethod
     def _metrics(db, key, history=False):
@@ -278,7 +286,7 @@ class Workspace:
             ]
             return {
                 "source": _metadata(s),
-                "sample": s["records"][:10],
+                "sample": list(islice(s["records"], 10)),
                 "history": history,
                 "metrics": metrics,
                 "versions": self._metrics(db, key, True),
@@ -538,14 +546,15 @@ class Workspace:
             if scope not in ("current", "prior") or not r[scope]:
                 raise Missing("未找到对应周期")
             indices = r[scope]["indices"]
+            page = indices[offset : offset + limit]
+            rows = s["records"]
             return {
                 "total": len(indices),
                 "offset": offset,
                 "fields": [c["name"] for c in s["columns"]],
-                "records": [
-                    {"index": i, "values": s["records"][i], "anchor": s["anchors"][i]}
-                    for i in indices[offset : offset + limit]
-                ],
+                "records": rows.evidence(db, page)
+                if isinstance(rows, SheetRows)
+                else [{"index": i, "values": rows[i], "anchor": s["anchors"][i]} for i in page],
             }
 
     def confirm(self, rid, name, unit, note, expected):

@@ -133,6 +133,23 @@ def test_workbench(app):
     close(p)
 
 
+def test_large_excel_upload_and_analysis(app, tmp_path):
+    from workbook_fixture import write_large_book
+
+    p = app
+    filename = write_large_book(tmp_path / "年度订单.XLSX")
+    button(p, "导入数据").click()
+    p.locator("input[type=file]").set_input_files(filename)
+    expect(p.locator(".da-source-layout")).to_contain_text("年度订单.XLSX", timeout=60000)
+    expect(p.locator(".da-facts")).to_contain_text("12,000 行")
+    button(p, "开始分析").click()
+    p.get_by_label("数据问题").fill("按区域看金额合计")
+    button(p, "发送").click()
+    expect(p.locator(".da-primary-number")).to_have_text("12,006", timeout=30000)
+    p.reload()
+    expect(p.locator(".da-primary-number")).to_have_text("12,006", timeout=30000)
+
+
 def test_upload_edit_and_confirm(app):
     p = app
     button(p, "导入数据").click()

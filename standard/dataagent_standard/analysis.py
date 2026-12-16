@@ -5,9 +5,12 @@ import sqlite3
 from calendar import monthrange
 from contextlib import closing
 from datetime import date, timedelta
+from itertools import chain
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from .sheet_store import SheetRows, value_batches
 
 Name = Annotated[str, StringConstraints(min_length=1, max_length=120)]
 Day = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]
@@ -170,13 +173,105 @@ def _snapshot(source, db):
     db.execute("PRAGMA query_only=ON")
 
 
+def _selected(plan):
+    return {plan.field, plan.group, plan.date, plan.subtract, *(f.field for f in plan.filters)} - {
+        None
+    }
+
+
 def compile_query(host, source, plan, span):
     spec = _bind(source, plan, span)
+    fields = _selected(plan)
+    # The query plugin only needs the columns used by this plan. COUNT(*) still
+    # needs a non-empty schema, even when it projects no values.
+    columns = [c for c in source["columns"] if c["name"] in fields] or source["columns"][:1]
     return host.call(
         "data_query",
-        columns=[{"name": c["name"], "kind": c["kind"]} for c in source["columns"]],
+        columns=[{"name": c["name"], "kind": c["kind"]} for c in columns],
         plan=spec,
     )
+
+
+def _batch_value(op, values):
+    if op == "count":
+        return len(values)
+    present = [v for v in values if v is not None]
+    if op == "distinct":
+        return len(set(present))
+    if not present:
+        return None
+    if op == "min":
+        return min(present)
+    if op == "max":
+        return max(present)
+    return math.fsum(present) / (len(present) if op == "avg" else 1)
+
+
+def _verify(host, op, cursor, total):
+    indices = []
+
+    def values():
+        for index, value in cursor:
+            indices.append(index - 1)
+            yield value
+
+    batches = value_batches(values())
+    first = next(batches, [])
+    actual = total["value"]
+    if len(first) == len(indices) == total["rows"]:
+        check = host.call("data_validate", op=op, values=first, actual=actual)
+    else:
+        # Validate each batch with the same plugin. Combine original values so
+        # uneven batches, nulls and cross-batch duplicates cannot bias the result.
+        used = 0
+        previous = None
+
+        def checked():
+            nonlocal used, previous
+            for batch in chain([first], batches):
+                part = host.call(
+                    "data_validate", op=op, values=batch, actual=_batch_value(op, batch)
+                )
+                if not part["ok"] or part["rows"] != len(batch):
+                    raise ValueError("分批复算未通过，已停止生成报告")
+                used += part["used"]
+                for value in batch:
+                    if value is None:
+                        continue
+                    if op == "distinct":
+                        # Cursor is sorted by value, independently of the count aggregate.
+                        if value != previous:
+                            yield 1
+                        previous = value
+                    else:
+                        yield value
+
+        if op == "min":
+            expected = min(checked(), default=None)
+        elif op == "max":
+            expected = max(checked(), default=None)
+        else:
+            expected = math.fsum(checked())
+            if op in ("sum", "avg") and not used:
+                expected = None
+            elif op == "avg":
+                expected /= used
+        ok = actual == expected or (
+            expected is not None
+            and actual is not None
+            and math.isclose(actual, expected, rel_tol=1e-12, abs_tol=1e-9)
+        )
+        check = {
+            "ok": ok,
+            "expected": expected,
+            "rows": len(indices),
+            "used": used,
+            "missing": len(indices) - used,
+            "empty": expected is None or not indices,
+        }
+    if op == "distinct":
+        indices.sort()
+    return check, indices
 
 
 def _run(host, db, source, plan, span):
@@ -187,10 +282,12 @@ def _run(host, db, source, plan, span):
 
     groups = [dict(row) for row in fetch("sql")]
     total = dict(fetch("totalSql").fetchone())
-    detail = fetch("detailSql").fetchall()
-    check = host.call(
-        "data_validate", op=plan.op, values=[r[1] for r in detail], actual=total["value"]
+    detail = (
+        db.execute(f"SELECT * FROM ({sql['detailSql']}) ORDER BY 2", sql["params"])
+        if plan.op == "distinct"
+        else fetch("detailSql")
     )
+    check, indices = _verify(host, plan.op, detail, total)
     if (
         not check["ok"]
         or any(check[k] != total[k] for k in ("rows", "used"))
@@ -203,7 +300,7 @@ def _run(host, db, source, plan, span):
         "span": span,
         "query": sql,
         "check": check,
-        "indices": [r[0] - 1 for r in detail],
+        "indices": indices,
     }
 
 
@@ -213,13 +310,36 @@ def change(value, base):
     return (value - base) / abs(base)
 
 
+def visualize(host, rows, kind):
+    # Match the plugin's display window without serializing all groups into one RPC.
+    limit = {"bar": 20, "line": 120, "table": 200}[kind]
+    shown = rows[-limit:] if kind == "line" else rows[:limit]
+    # String labels are already final. Keep them local so even large text cells
+    # can't overflow the plugin transport. Numbers and null use plugin formatting.
+    points = [
+        {"label": i if isinstance(r["label"], str) else r["label"], "value": r["value"]}
+        for i, r in enumerate(shown)
+    ]
+    chart = host.call("data_visualize", chart=kind, points=points)
+    for point, row in zip(chart["points"], shown, strict=True):
+        if isinstance(row["label"], str):
+            point["label"] = row["label"]
+    chart.update(total=len(rows), omitted=len(rows) - len(chart["points"]))
+    return chart
+
+
 def execute(host, source, plan):
     try:
         spans = periods(plan, source)
     except (OverflowError, ValueError) as exc:
         raise ValueError("时间范围无效，请检查日期列与比较周期") from exc
-    with closing(sqlite3.connect(":memory:")) as db:
-        _snapshot(source, db)
+    records = source["records"]
+    stored = isinstance(records, SheetRows)
+    with closing(records.connect() if stored else sqlite3.connect(":memory:")) as db:
+        if stored:
+            records.prepare(db, _selected(plan))
+        else:
+            _snapshot(source, db)
         results = [_run(host, db, source, plan, span) for span in spans]
     current = results[0]
     prior = results[1] if len(results) > 1 else None
@@ -243,8 +363,7 @@ def execute(host, source, plan):
         and (not prior or not prior["total"]["rows"])
     ):
         rows = []
-    points = [{k: r[k] for k in ("label", "value")} for r in rows]
-    chart = host.call("data_visualize", chart=plan.chart, points=points)
+    chart = visualize(host, rows, plan.chart)
     return {
         "plan": plan.model_dump(exclude_none=True),
         "expression": plan.expression(),

@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field, StringConstraints
 
-from .analysis import Input, Plan
+from .analysis import Input, Plan, visualize
 from .collaboration import Collaboration, resolve
 from .duplex import DuplexGate
 from .traces import TraceStore
@@ -629,11 +629,7 @@ def result(request: Request, sid: Ref, ref: Ref):
 @router.get("/sessions/{sid}/results/{ref}/chart")
 def chart(request: Request, sid: Ref, ref: Ref, kind: Literal["line", "bar", "table"]):
     rows = result(request, sid, ref)["rows"]
-    return request.app.state.library.host.call(
-        "data_visualize",
-        chart=kind,
-        points=[{"label": r["label"], "value": r["value"]} for r in rows],
-    )
+    return visualize(request.app.state.library.host, rows, kind)
 
 
 @router.get("/sessions/{sid}/events")

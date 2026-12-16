@@ -1,7 +1,7 @@
 import { mountStudio } from '/studio-ui/studio.js'
 import { Collaborator } from './collaborate.js'
 import { Live } from './live.js'
-import { h, icon, block, option, call, tool, btn, skyBtn, skyIcon } from './common.js'
+import { h, icon, block, option, call, tool, btn, skyBtn, skyIcon, number } from './common.js'
 import { traces } from './traces.js'
 import { desk } from './desk.js'
 import { mountPlot } from './charts.js'
@@ -456,12 +456,15 @@ async function analyze(plan, question, method) {
   await navigate('analysis')
 }
 function pickFile(previous) {
-  const node = block(`<p>单张表，最大 8 MiB，最多 10,000 行、64 列和 120,000 个单元格。</p>
+  const node = block(`<p>Excel 工作簿会在本机分批读取。大表可能需要一些时间。</p>
     ${previous ? '<div class="da-caution">将生成新快照。上一版结果保留，口径需复核运行。</div>' : ''}
     <label class="da-drop">${icon('upload')}<strong>选择文件或拖到这里</strong>
       <small>CSV · TSV · XLSX · JSON · JSONL · SQLite</small>
       <input aria-label="选择文件" type="file" accept=".csv,.tsv,.json,.jsonl,.xlsx,.sqlite,.sqlite3,.db"></label>
-    <p class="da-sub">文件由本机工作区读取。Excel 请保留单张表并将公式粘贴成值。SQLite 将提示选择业务表。</p>`)
+    <p class="da-sub">Excel 请保留单张工作表，并将公式粘贴成值。SQLite 将提示选择业务表。</p>
+    <details><summary>其他格式的导入范围</summary>
+      <p class="da-sub">CSV、TSV、JSON、JSONL 和 SQLite 单个文件最多 8 MiB，最多 10,000 行、64 列和 120,000 个单元格。</p>
+    </details>`)
   const target = node.querySelector('.da-drop')
   target.ondragover = (e) => {
     e.preventDefault()
@@ -478,7 +481,18 @@ function pickFile(previous) {
 }
 async function upload(file, previous, table) {
   if (!file) return
-  if (!file.size || file.size > 8388608) throw new Error('请选择非空且不超过 8 MiB 的文件')
+  if (!file.size) throw new Error('文件为空，请选择包含数据的文件')
+  const excel = /\.xlsx$/i.test(file.name)
+  if (!excel && file.size > 8 * 1024 ** 2) throw new Error('此格式的文件不能超过 8 MiB')
+  const drop = excel && ui.drawer.querySelector('.da-drop')
+  if (drop) {
+    drop.querySelector('input').disabled = true
+    drop.querySelector('strong').textContent = '正在导入 Excel…'
+    const size =
+      file.size < 1024 ** 2 ? number(file.size / 1024) + ' KiB' : number(file.size / 1024 ** 2) + ' MiB'
+    drop.querySelector('small').textContent = file.name + ' · ' + size
+    drop.setAttribute('role', 'status')
+  }
   const args = new URLSearchParams({ name: file.name })
   if (previous) args.set('previous', previous)
   if (table) args.set('table', table)
@@ -487,7 +501,7 @@ async function upload(file, previous, table) {
     index = await call('workspace')
     await selectSource(next.id)
     await navigate('data')
-    notify('已导入 ' + next.rows + ' 条记录')
+    notify('已导入 ' + number(next.rows, 0) + ' 条记录')
   } catch (e) {
     if (!e.tables) throw e
     const node = block(
@@ -498,6 +512,15 @@ async function upload(file, previous, table) {
       safe(() => upload(file, previous, e.target.querySelector('select').value))
     }
     drawer('选择 SQLite 表', node)
+  } finally {
+    if (drop?.isConnected) {
+      const input = drop.querySelector('input')
+      input.value = ''
+      input.disabled = false
+      drop.querySelector('strong').textContent = '选择文件或拖到这里'
+      drop.querySelector('small').textContent = 'CSV · TSV · XLSX · JSON · JSONL · SQLite'
+      drop.removeAttribute('role')
+    }
   }
 }
 async function pin(id, on) {

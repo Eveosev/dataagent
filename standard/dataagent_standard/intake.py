@@ -3,21 +3,24 @@
 import csv
 import json
 import math
-import re
 import sqlite3
 from contextlib import closing
-from datetime import date, datetime
-from hashlib import sha256
+from datetime import date, datetime, time, timedelta
+from hashlib import file_digest, sha256
 from io import BytesIO, StringIO
+from itertools import chain, islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
 
 from dataagent_contracts.intake import SourceSelection
 from dataagent_data.adapters.parsers.delimited import detect_delimiter, detect_text
+from dataagent_data.adapters.parsers.excel import row_is_empty
 from dataagent_data.observation.database import probe_database
 from dataagent_data.observation.files import probe_file
-from defusedxml.ElementTree import iterparse
+from dataagent_data.preparation.structure import recover_header_block
+from openpyxl.utils import get_column_letter
+
+from .sheet_store import SheetRows, open_sheet_book, write_sheet
 
 MAX_BYTES = 8 * 1024**2
 MAX_ROWS, MAX_COLUMNS, MAX_CELLS = 10_000, 64, 120_000
@@ -50,32 +53,86 @@ def _header(fields):
         raise InputError("请先重命名 rowid、_rowid_ 或 oid 保留列")
 
 
-def _xlsx(data):
-    # Reject sparse coordinate / zip expansion before the workbook reader materializes a grid.
-    with ZipFile(BytesIO(data)) as archive:
-        if (
-            len(archive.infolist()) > 512
-            or sum(i.file_size for i in archive.infolist()) > 24 * 1024**2
-        ):
-            raise InputError("工作簿解压后过大，请导出一张 CSV")
-        sheets = [p for p in archive.namelist() if re.fullmatch(r"xl/worksheets/[^/]+\.xml", p)]
-        if len(sheets) != 1:
+def is_workbook(name):
+    return Path(name).suffix.lower() == ".xlsx"
+
+
+def _sheet_rows(sheet):
+    # An Excel "used range" can include the entire formatted sheet or be stale.
+    # Let the read-only parser supply actual rows, never allocate the dimension rectangle.
+    sheet.reset_dimensions()
+    for number, cells in enumerate(sheet.iter_rows(min_row=1, min_col=1), 1):
+        if number > 1_048_576 or len(cells) > 16_384:
+            raise InputError("工作表包含无效的 Excel 单元格坐标")
+        if any(cell.data_type == "f" for cell in cells):
+            raise InputError("工作表含公式，请粘贴成值后重新导入，避免缓存值过期")
+        row = [cell.value for cell in cells]
+        if row_is_empty(row):
+            continue
+        while row and (row[-1] is None or not str(row[-1]).strip()):
+            row.pop()
+        yield number, row
+
+
+def _excel_value(value):
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, timedelta):
+        value = value.total_seconds()
+    if isinstance(value, str):
+        return value if value.strip() else None
+    scalar = _scalar(value)
+    return str(scalar) if scalar is not None else None
+
+
+def _workbook(host, name, data, key, db):
+    stream = BytesIO(data) if isinstance(data, (bytes, bytearray)) else data
+    if not stream.seek(0, 2):
+        raise InputError("工作簿为空，请选择包含数据的 Excel 文件")
+    stream.seek(0)
+    digest = file_digest(stream, "sha256").hexdigest()
+    stream.seek(0)
+    with open_sheet_book(stream) as book:
+        if len(book.worksheets) != 1:
             raise InputError("请仅保留一个包含业务数据的工作表，避免合并不同口径")
-        rows = columns = 0
-        with archive.open(sheets[0]) as source:
-            for _, node in iterparse(source, events=("end",)):
-                tag = node.tag.split("}")[-1]
-                if tag in {"c", "dimension", "mergeCell"}:
-                    ref = node.get("r", node.get("ref", "")).split(":")[-1]
-                    if match := re.fullmatch(r"([A-Z]{1,3})(\d+)", ref):
-                        col = 0
-                        for c in match[1]:
-                            col = col * 26 + ord(c) - 64
-                        rows, columns = max(rows, int(match[2]) - 1), max(columns, col)
-                        _shape(rows, columns)
-                if tag == "f":
-                    raise InputError("工作表含公式，请粘贴成值后重新导入，避免缓存值过期")
-                node.clear()
+        sheet = book.worksheets[0]
+        rows = _sheet_rows(sheet)
+        # Header recovery examines at most three header lines and the first data row.
+        head = list(islice(rows, 4))
+        if len(head) < 2:
+            raise InputError("未读到数据行，请检查表头和内容")
+        left = min(
+            next(i for i, v in enumerate(row) if v is not None and str(v).strip())
+            for _, row in head
+        )
+        layout = recover_header_block([row[left:] for _, row in head])
+        fields = layout.columns
+        _header(fields)
+        end = left + len(fields)
+
+        def records():
+            for number, row in chain(head[layout.header_rows :], rows):
+                if len(row) > end or not row_is_empty(row[:left]):
+                    raise InputError(f"工作表第 {number} 行超出表头范围，请检查表头或分表导入")
+                values = [_excel_value(value) for value in row[left:]]
+                yield number, values + [None] * (len(fields) - len(values))
+
+        columns = write_sheet(db, host, key, fields, records())
+        location = {"sheet": sheet.title, "column": get_column_letter(left + 1)}
+    shape = [(c["name"], c["kind"]) for c in columns]
+    return {
+        "id": key,
+        "name": name,
+        "table": None,
+        "kind": "xlsx",
+        "rows": columns[0]["rows"],
+        "revision": "sha256:" + digest,
+        "sha256": digest,
+        "schema": sha256(json.dumps([None, shape], sort_keys=True).encode()).hexdigest(),
+        "columns": columns,
+        "warnings": [],
+        "_sheet": location,
+    }
 
 
 def _json_records(data, ext):
@@ -148,8 +205,6 @@ def _preflight(data, name, ext):
             _shape(i, len(fields))
             if len(row) != len(fields):
                 raise InputError(f"第 {i + 1} 条记录与表头列数不一致，请修正后再试")
-    if ext == ".xlsx":
-        _xlsx(data)
     if ext in {".json", ".jsonl"}:
         _json_records(data, ext)
 
@@ -182,7 +237,9 @@ def _locator(observation, index, record):
 def _read(name, data, table, source_id):
     ext = Path(name).suffix.lower()
     if ext not in EXTENSIONS or not data or len(data) > MAX_BYTES:
-        raise InputError("请导入不超过 8 MiB 的 CSV、TSV、JSON、JSONL、XLSX 或 SQLite 文件")
+        raise InputError(
+            "请导入非空的 XLSX，或不超过 8 MiB 的 CSV、TSV、JSON、JSONL 或 SQLite 文件"
+        )
     with TemporaryDirectory(prefix="dataagent-probe-") as temp:
         workspace = Path(temp).resolve()
         path = workspace / ("source" + ext)
@@ -221,9 +278,26 @@ def _read(name, data, table, source_id):
         return profile, table
 
 
-def ingest(host, name, data, source_id, table=None):
+def ingest(host, name, data, source_id, table=None, *, db=None):
     if not name.strip() or len(name) > 180 or any(ord(c) < 32 or c in r"\/" for c in name):
         raise InputError("请使用不含路径的文件名")
+    if is_workbook(name):
+        if table:
+            raise InputError("只有 SQLite 数据源可以指定表")
+        try:
+            if db is not None:
+                return _workbook(host, name, data, source_id, db)
+            with closing(sqlite3.connect("")) as temp:
+                source = _workbook(host, name, data, source_id, temp)
+                rows = SheetRows(None, source_id, source["columns"], source.pop("_sheet"))
+                source.update(rows.materialize(temp))
+                return source
+        except InputError:
+            raise
+        except sqlite3.Error as exc:
+            raise InputError("无法保存 Excel 快照，请检查本机可用磁盘空间") from exc
+        except Exception as exc:
+            raise InputError("无法读取 Excel 工作簿，请检查文件格式、加密状态和完整性") from exc
     try:
         observation, table = _read(name, data, table, source_id)
     except InputError:

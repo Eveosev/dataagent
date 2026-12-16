@@ -6,6 +6,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
+from tempfile import TemporaryFile
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Query, Request, Response, WebSocket
@@ -16,11 +17,11 @@ from pydantic import Field, StringConstraints, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .analysis import Input, Plan
+from .analysis import Input, Plan, visualize
 from .chat_transport import chat_probe
 from .duplex_settings import DuplexConnection, DuplexDraft, DuplexTarget
 from .exports import csv_report, html_report, knowledge_zip
-from .intake import MAX_BYTES, SelectTable
+from .intake import MAX_BYTES, SelectTable, is_workbook
 from .model_settings import ModelAddress, ModelDraft
 from .planner import complete
 from .plugins import ROOT, MintTools
@@ -124,9 +125,16 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
                 length = int(request.headers.get("content-length", "-1"))
             except ValueError:
                 length = -1
-            limit = MAX_BYTES if path == "/api/sources" else 64 * 1024
-            if length < 0 or length > limit or request.headers.get("transfer-encoding"):
-                return error(413, "请求过大或缺少明确长度，文件上限 8 MiB")
+            upload = path == "/api/sources" and request.method == "POST"
+            excel = upload and is_workbook(request.query_params.get("name", ""))
+            transfer = request.headers.get("transfer-encoding", "").lower()
+            streamed = excel and "content-length" not in request.headers and transfer == "chunked"
+            if not streamed and (length < 0 or transfer):
+                return error(413, "请提供明确的请求长度")
+            if upload and not excel and length > MAX_BYTES:
+                return error(413, "此格式的文件不能超过 8 MiB")
+            if not upload and length > 64 * 1024:
+                return error(413, "请求内容过大")
             if (
                 path != "/api/sources"
                 and request.headers.get("content-type", "").split(";")[0] != "application/json"
@@ -258,6 +266,18 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
         table: str | None = None,
         previous: Id | None = None,
     ):
+        if is_workbook(name):
+            # XLSX requires a seekable ZIP. Keep a private file only for this request,
+            # including on parse errors and interrupted uploads.
+            with TemporaryFile(dir=home) as book:
+                async for chunk in request.stream():
+                    if chunk:
+                        await run_in_threadpool(book.write, chunk)
+                if "content-length" in request.headers and book.tell() != int(
+                    request.headers["content-length"]
+                ):
+                    return error(400, "文件未完整上传，请重新选择工作簿")
+                return await run_in_threadpool(library().add_source, name, book, table, previous)
         body = await request.body()
         return await run_in_threadpool(library().add_source, name, body, table, previous)
 
@@ -294,11 +314,7 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
     @app.get("/api/runs/{rid}/chart")
     def visualization(rid: Id, kind: Literal["line", "table", "bar"]):
         rows = library().result(rid)["rows"]
-        return library().host.call(
-            "data_visualize",
-            chart=kind,
-            points=[{"label": r["label"], "value": r["value"]} for r in rows],
-        )
+        return visualize(library().host, rows, kind)
 
     @app.get("/api/runs/{rid}/evidence")
     def evidence(
