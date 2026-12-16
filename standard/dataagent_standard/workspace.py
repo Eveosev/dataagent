@@ -4,7 +4,8 @@ import hmac
 import json
 import secrets
 import sqlite3
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import islice
@@ -14,13 +15,15 @@ from uuid import uuid4
 
 from .analysis import Plan, compile_query, execute, periods
 from .duplex_settings import DuplexSettings
+from .explore import Review, Selection, compatible_scope
 from .guidance import view_insights
 from .harness import VERSION, Harness
-from .intake import ingest
+from .intake import ingest, is_workbook, validate_name
 from .model_settings import ModelSettings
 from .planner import Clarify, default_plan, followup_plan, local_plan, model_plan
 from .plugins import ROOT
 from .sheet_store import SheetRows
+from .workbook import Workbook
 
 
 class Missing(LookupError):
@@ -118,6 +121,7 @@ class Workspace:
         with self._db() as db:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY, meta TEXT, snapshot TEXT);
+              CREATE TABLE IF NOT EXISTS workbooks(id TEXT PRIMARY KEY, report TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, source TEXT REFERENCES sources(id),
                     summary TEXT, body TEXT, pinned INTEGER NOT NULL DEFAULT 0);
               CREATE TABLE IF NOT EXISTS metrics(source TEXT REFERENCES sources(id),
@@ -179,6 +183,10 @@ class Workspace:
         )
 
     def add_source(self, name, body, table=None, previous=None):
+        if is_workbook(name):
+            review = self.review_workbook(name, body, table, previous)
+            with closing(review.book):
+                return self.save_workbook(review, Selection(version=review.version))
         with self.lock, self._db() as db:
             if previous:
                 old = self._meta(db, previous)
@@ -192,6 +200,63 @@ class Workspace:
                 )
             self._save_source(db, s)
             return _metadata(s)
+
+    def review_workbook(self, name, body, table=None, previous=None):
+        validate_name(name)
+        old = None
+        if previous:
+            with self._db() as db:
+                old = self._meta(db, previous)
+            table = table or old.get("worksheet")
+        book = Workbook(name, body)
+        try:
+            chosen = None
+            if table:
+                chosen = next(
+                    (s.sheet for s in book.sheets.values() if s.title == table and s.bounds), None
+                )
+                if not chosen and not previous:
+                    raise ValueError("所选工作表没有可读取的数据")
+            if previous and not chosen:
+                chosen = book.local_regions()[0].sheet
+            return Review(book, previous, chosen, old)
+        except Exception:
+            book.close()
+            raise
+
+    def save_workbook(self, review, selection):
+        regions = review.selected(selection)
+        counts = Counter(r.sheet for r in regions)
+        book = review.book
+        batch = uid()
+        report = {**review.report, "sources": []}
+        if regions[0] != next(r for r in review.regions if r.include):
+            report["questions"] = []
+        with self.lock, self._db() as db:
+            old = self._meta(db, review.previous) if review.previous else None
+            saved = []
+            for i, region in enumerate(regions):
+                title = book.sheets[region.sheet].title
+                label = f"{title} · {region.range}" if counts[region.sheet] > 1 else title
+                source = book.snapshot(db, self.host, uid(), region, label=label)
+                previous = review.previous if i == 0 else None
+                source.update(created=now(), demo=False, previous=previous, workbook_id=batch)
+                if previous:
+                    same = compatible_scope(old, book, region)
+                    source["compatible"] = same and old["schema"] == source["schema"]
+                    source["candidates"] = (
+                        [m for m in self._metrics(db, previous) if m["active"]]
+                        if source["compatible"]
+                        else []
+                    )
+                saved.append(source)
+                report["sources"].append({k: source[k] for k in ("id", "table", "rows", "region")})
+            # Publish the primary source last so that it is also the default after reload.
+            for source in reversed(saved):
+                source["fde"] = self.harness.observe(source)
+                self._save_source(db, source)
+            db.execute("INSERT INTO workbooks VALUES(?,?)", (batch, encode(report)))
+            return {**_metadata(saved[0]), "workbook": report}
 
     @staticmethod
     def _meta(db, key):
@@ -286,6 +351,11 @@ class Workspace:
             ]
             return {
                 "source": _metadata(s),
+                "workbook": (
+                    _lookup(db, "SELECT report FROM workbooks WHERE id=?", s["workbook_id"])
+                    if s.get("workbook_id")
+                    else None
+                ),
                 "sample": list(islice(s["records"], 10)),
                 "history": history,
                 "metrics": metrics,

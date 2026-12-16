@@ -8,6 +8,7 @@ from functools import lru_cache
 from defusedxml.ElementTree import iterparse
 from openpyxl.cell.text import Text
 from openpyxl.reader.excel import ExcelReader
+from openpyxl.worksheet._reader import FORMULA_TAG, WorkSheetParser
 from openpyxl.xml.constants import SHARED_STRINGS, SHEET_MAIN_NS
 
 
@@ -50,11 +51,35 @@ class _WorkbookReader(ExcelReader):
 
 @contextmanager
 def open_sheet_book(stream):
-    reader = _WorkbookReader(stream, read_only=True, keep_links=False, data_only=False)
+    reader = _WorkbookReader(stream, read_only=True, keep_links=False, data_only=True)
     with closing(reader.archive), closing(sqlite3.connect("")) as db:
         reader.string_db = db
         reader.read()
         yield reader.wb
+
+
+class _CellReader(WorkSheetParser):
+    """Distinguish a missing cached result from a blank without reading formula text."""
+
+    def parse_cell(self, element):
+        cell = super().parse_cell(element)
+        cell["formula"] = element.find(FORMULA_TAG) is not None
+        return cell
+
+
+@contextmanager
+def sheet_cells(sheet):
+    # Use the same sparse iterator as openpyxl's ReadOnlyWorksheet. Ignore stale
+    # dimension metadata and avoid constructing the empty space between cells.
+    with sheet._get_source() as stream:
+        yield _CellReader(
+            stream,
+            sheet._shared_strings,
+            data_only=True,
+            epoch=sheet.parent.epoch,
+            date_formats=sheet.parent._date_formats,
+            timedelta_formats=sheet.parent._timedelta_formats,
+        )
 
 
 def value_batches(values):

@@ -182,6 +182,12 @@ def _selected(plan):
 def compile_query(host, source, plan, span):
     spec = _bind(source, plan, span)
     fields = _selected(plan)
+    unavailable = fields.intersection(source.get("unresolved", {}))
+    if unavailable:
+        label = "、".join(sorted(unavailable))[:100]
+        raise ValueError(
+            f"「{label}」有公式缓存缺失或单元格报错，无法可靠计算。可改用其他列，或在 Excel 中重算并保存。"
+        )
     # The query plugin only needs the columns used by this plan. COUNT(*) still
     # needs a non-empty schema, even when it projects no values.
     columns = [c for c in source["columns"] if c["name"] in fields] or source["columns"][:1]

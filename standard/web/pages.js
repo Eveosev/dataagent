@@ -16,6 +16,7 @@ import {
   pageTitle,
 } from './common.js'
 import { svgPlot } from './charts.js'
+import { workbookReport } from './explore.js'
 
 const box = (name, content, actions = '') => `<section class="da-surface da-section">
   <div class="da-row"><h2>${h(name)}</h2><div class="da-actions">${actions}</div></div>${content}</section>`
@@ -67,7 +68,7 @@ export function sources(ctx, index) {
           <span>${dateText(s.created)}</span></div>
         ${
           s.previous
-            ? `<p class="da-note">${s.compatible ? '字段结构一致，上一版口径需重新运行并确认。' : '字段结构或类型变化，旧口径已隔离。'}
+            ? `<p class="da-note">${s.compatible ? '字段结构一致，上一版口径需重新运行并确认。' : '数据范围、字段或类型发生变化，旧口径已隔离。'}
           ${btn('source', '查看上一版', 'history', 'data-id="' + s.previous + '"', 'quiet')}</p>`
             : ''
         }
@@ -79,7 +80,9 @@ export function sources(ctx, index) {
           <dt>证据</dt><dd>${h(fde.evidence)}</dd><dt>字段知识</dt><dd>${h(fde.knowledge_id)} · v${fde.revision}</dd></dl>`
               : '<p>未启用 FDE Harness，此快照只保留本地记录。</p>'
           }
-          ${s.warnings.length ? `<p>来源提醒　${h(s.warnings.join(' · '))}</p>` : ''}</details>`,
+          </details>
+          ${s.warnings.length ? `<p class="da-caution">${h(s.warnings.join(' '))}</p>` : ''}
+          ${workbookReport(ctx)}`,
         btn('refresh', '更新文件', 'cycle') + btn('new', '开始分析', 'spark', '', 'primary'),
       )}
       ${box('字段概况', fields)}

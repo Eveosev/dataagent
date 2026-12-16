@@ -92,7 +92,7 @@ function connectionForm(s, duplex) {
   return `<section class="da-surface da-settings-panel">
     <div class="da-form">
       <div class="da-row"><h2>${duplex ? '全双工语音' : 'OpenAI 兼容接口'}</h2>${badge(status, s.ready ? 'ok' : '')}</div>
-      <p class="da-sub">${duplex ? '为 SkyLive 单独配置实时语音服务。语音与文字模型的密钥相互独立。' : '用于模型问数和 SkyLive 文字分析。连续对话请在「实时语音」中配置。'}</p>
+      <p class="da-sub">${duplex ? '为 SkyLive 单独配置实时语音服务。语音与文字模型的密钥相互独立。' : '用于工作簿探索、模型问数和 SkyLive 文字分析。连续对话请在「实时语音」中配置。'}</p>
       <form id="${duplex ? 'duplex' : 'model'}-settings" autocomplete="off">
         ${duplex ? protocolFields(s) : ''}
         <div class="da-address">
@@ -137,6 +137,7 @@ function connectionForm(s, duplex) {
             ? voiceHelp
             : `<dt>连接测试</dt><dd>「测试连接」用于模型问数，「测试协作」用于实时协作。两项测试都只发送固定消息，可能产生少量费用。</dd>
         <dt>模型问数</dt><dd>在分析工作台勾选「使用模型」后，本次问题、字段名和类型会发送给上述服务。原始数据行留在本机。</dd>
+        <dt>工作簿探索</dt><dd>主动使用 AI 探索时，发送目标、可见表名、推测的表头和结构统计。表头可能包含敏感内容。仅在另行勾选后发送少量样本值。一次探索可能发起多次请求。</dd>
         <dt>实时协作</dt><dd>启用协作模型后，会发送本次问题、维度名、当前视图结构和选区引用，不附带数据行、合计或截图。语音识别可能由浏览器服务处理。</dd>
         <dt>本地执行</dt><dd>DataAgent 在本机校验模型建议并计算结果。实时协作中的预览由你确认采用后才会存入分析历史。</dd>`
         }

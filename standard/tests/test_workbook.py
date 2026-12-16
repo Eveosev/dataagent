@@ -229,13 +229,11 @@ def test_excel_shared_strings_are_resolved_by_index_and_invalid_references_fail(
 
 def test_invalid_excel_never_publishes_a_partial_snapshot(client):
     good = book_bytes([["值"], [1]])
-    late_formula = book_bytes([["值"], *([[1]] * 10001), ["=1+1"]])
     for body, hint in (
         (b"", "空"),
         (b"wrong type" * 900000, "工作簿"),
         (good[:-20], "工作簿"),
-        (book_bytes([["值"], [1]], second_sheet=True), "工作表"),
-        (late_formula, "公式"),
+        (book_bytes([[]]), "工作簿"),
     ):
         reply = client.post("/api/sources?name=invalid.xlsx", content=body)
         assert reply.status_code == 422 and hint in reply.text, reply.text[:200]
@@ -243,3 +241,11 @@ def test_invalid_excel_never_publishes_a_partial_snapshot(client):
     assert client.post("/api/sources?name=valid.xlsx", content=good).is_success
     with closing(sqlite3.connect(client.app.state.library.path)) as db:
         assert db.execute("SELECT count(*) FROM xlsx_rows").fetchone() == (1,)
+
+
+def test_late_missing_formula_and_short_sheet_do_not_reject_the_workbook(client):
+    body = book_bytes([["值"], *([[1]] * 10001), ["=1+1"]], second_sheet=True)
+    reply = client.post("/api/sources?name=late.xlsx", content=body)
+    assert reply.is_success and reply.json()["rows"] == 10002
+    assert "缓存" in str(reply.json()["warnings"])
+    assert len(client.get("/api/workspace").json()["sources"]) == 1

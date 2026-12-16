@@ -17,10 +17,9 @@ class Clarify(ValueError):
 
 def default_plan(source, metrics):
     active = next((m for m in metrics if m["active"]), None)
-    numbers = [c["name"] for c in source["columns"] if c["kind"] == "number"]
-    labels = [
-        c["name"] for c in source["columns"] if c["kind"] == "text" and 1 < c["distinct"] <= 20
-    ]
+    available = [c for c in source["columns"] if c["name"] not in source.get("unresolved", {})]
+    numbers = [c["name"] for c in available if c["kind"] == "number"]
+    labels = [c["name"] for c in available if c["kind"] == "text" and 1 < c["distinct"] <= 20]
     measure = (
         active["measure"]
         if active

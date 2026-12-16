@@ -28,6 +28,8 @@ from .plugins import ROOT, MintTools
 from .realtime import Sessions, router
 from .voice_api import voice_socket
 from .voice_gateway import open_gateway
+from .workbook_api import Reviews
+from .workbook_api import router as workbook_router
 from .workspace import Conflict, Missing, Workspace
 
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -93,12 +95,17 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
         with MintTools() as host:
             app.state.library = Workspace(home, host, demo=demo)
             app.state.analysis = Sessions(app.state.library)
+            app.state.reviews = Reviews(app.state.library)
             if callback := getattr(app.state, "when_ready", None):
                 asyncio.get_running_loop().call_later(0.3, callback)
-            yield
+            try:
+                yield
+            finally:
+                app.state.reviews.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(router)
+    app.include_router(workbook_router)
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=["127.0.0.1", "localhost", *([allowed_host] if allowed_host else [])],
@@ -265,6 +272,7 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
         name: str = Query(min_length=1, max_length=180),
         table: str | None = None,
         previous: Id | None = None,
+        explore: bool = False,
     ):
         if is_workbook(name):
             # XLSX requires a seekable ZIP. Keep a private file only for this request,
@@ -277,7 +285,8 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
                     request.headers["content-length"]
                 ):
                     return error(400, "文件未完整上传，请重新选择工作簿")
-                return await run_in_threadpool(library().add_source, name, book, table, previous)
+                receive = app.state.reviews.start if explore else library().add_source
+                return await run_in_threadpool(receive, name, book, table, previous)
         body = await request.body()
         return await run_in_threadpool(library().add_source, name, body, table, previous)
 

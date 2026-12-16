@@ -10,6 +10,7 @@ import * as details from './details.js'
 import { editor, confirmForm } from './editor.js'
 import { settings } from './settings.js'
 import { showMap } from './map.js'
+import { exploreWorkbook, workbookOptions } from './explore.js'
 
 const fragment = new URLSearchParams(location.hash.slice(1))
 const access = fragment.get('access')
@@ -456,14 +457,14 @@ async function analyze(plan, question, method) {
   await navigate('analysis')
 }
 function pickFile(previous) {
-  const node = block(`<p>Excel 工作簿会在本机分批读取。大表可能需要一些时间。</p>
+  const node = block(`<p>可以直接导入整本 Excel。工作表会在本机分批读取，分别保存。</p>
     ${previous ? '<div class="da-caution">将生成新快照。上一版结果保留，口径需复核运行。</div>' : ''}
     <label class="da-drop">${icon('upload')}<strong>选择文件或拖到这里</strong>
       <small>CSV · TSV · XLSX · JSON · JSONL · SQLite</small>
       <input aria-label="选择文件" type="file" accept=".csv,.tsv,.json,.jsonl,.xlsx,.sqlite,.sqlite3,.db"></label>
-    <p class="da-sub">Excel 请保留单张工作表，并将公式粘贴成值。SQLite 将提示选择业务表。</p>
+    ${workbookOptions(index.platform)}
     <details><summary>其他格式的导入范围</summary>
-      <p class="da-sub">CSV、TSV、JSON、JSONL 和 SQLite 单个文件最多 8 MiB，最多 10,000 行、64 列和 120,000 个单元格。</p>
+      <p class="da-sub">CSV、TSV、JSON、JSONL 和 SQLite 单个文件最多 8 MiB，最多 10,000 行、64 列和 120,000 个单元格。SQLite 可选择业务表。</p>
     </details>`)
   const target = node.querySelector('.da-drop')
   target.ondragover = (e) => {
@@ -486,8 +487,8 @@ async function upload(file, previous, table) {
   if (!excel && file.size > 8 * 1024 ** 2) throw new Error('此格式的文件不能超过 8 MiB')
   const drop = excel && ui.drawer.querySelector('.da-drop')
   if (drop) {
-    drop.querySelector('input').disabled = true
-    drop.querySelector('strong').textContent = '正在导入 Excel…'
+    for (const control of drop.parentNode.querySelectorAll('input')) control.disabled = true
+    drop.querySelector('strong').textContent = '正在本机读取工作表…'
     const size =
       file.size < 1024 ** 2 ? number(file.size / 1024) + ' KiB' : number(file.size / 1024 ** 2) + ' MiB'
     drop.querySelector('small').textContent = file.name + ' · ' + size
@@ -496,12 +497,20 @@ async function upload(file, previous, table) {
   const args = new URLSearchParams({ name: file.name })
   if (previous) args.set('previous', previous)
   if (table) args.set('table', table)
+  if (excel) args.set('explore', 'true')
   try {
     const next = await call('sources?' + args, file)
-    index = await call('workspace')
-    await selectSource(next.id)
-    await navigate('data')
-    notify('已导入 ' + number(next.rows, 0) + ' 条记录')
+    if (excel)
+      return await exploreWorkbook(next, {
+        drop,
+        updateModel,
+        dialog: ui.drawer,
+        drawer,
+        platform: index.platform,
+        safe,
+        imported,
+      })
+    await imported(next)
   } catch (e) {
     if (!e.tables) throw e
     const node = block(
@@ -516,12 +525,23 @@ async function upload(file, previous, table) {
     if (drop?.isConnected) {
       const input = drop.querySelector('input')
       input.value = ''
-      input.disabled = false
+      for (const control of drop.parentNode.querySelectorAll('input')) control.disabled = false
       drop.querySelector('strong').textContent = '选择文件或拖到这里'
       drop.querySelector('small').textContent = 'CSV · TSV · XLSX · JSON · JSONL · SQLite'
       drop.removeAttribute('role')
     }
   }
+}
+async function imported(next) {
+  index = await call('workspace')
+  await selectSource(next.id)
+  await navigate('data')
+  const total = next.workbook?.sources.length
+  notify(
+    total > 1
+      ? `已分别保存 ${total} 个区域，当前查看「${next.table}」`
+      : '已导入 ' + number(next.rows, 0) + ' 条记录',
+  )
 }
 async function pin(id, on) {
   await call('runs/' + id + '/pin', { pinned: on })
@@ -609,6 +629,10 @@ async function handle(data) {
       mobile = 'chat'
       if (by('#ask textarea')) by('#ask textarea').value = ''
       await navigate('analysis')
+      if (data.question && by('#ask textarea')) {
+        by('#ask textarea').value = data.question
+        by('#ask textarea').dispatchEvent(new Event('input', { bubbles: true }))
+      }
       by('#ask textarea')?.focus()
       return
     case 'mobile':

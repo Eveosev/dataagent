@@ -9,6 +9,7 @@ from time import monotonic, sleep
 from zipfile import ZipFile
 
 import httpx
+from openpyxl import Workbook
 from websockets.sync.client import connect
 
 
@@ -107,5 +108,48 @@ def test_readonly_container():
                 json={"question": "Sum", "plan": {"op": "sum", "field": "amount"}},
             ).json()
             assert answer["current"]["check"]["ok"] and answer["current"]["total"]["value"] == 88
+            # The container filesystem is read-only except for the workspace and scratch area.
+            book = Workbook()
+            book.active.title = "销售"
+            for row in (["渠道", "金额"], ["线下", 50], ["线上", 25], ["汇总", 75]):
+                book.active.append(row)
+            summary = book.create_sheet("总览")
+            summary.append(["合计"])
+            summary.append([75])
+            raw = BytesIO()
+            book.save(raw)
+            draft = (
+                client.post("/api/sources?name=test.xlsx&explore=true", content=raw.getvalue())
+                .raise_for_status()
+                .json()
+            )
+            prefix = "/api/workbooks/" + draft["key"]
+            region = draft["regions"][0]["possible_total"]["without"]
+            assert region == "A1:B3"
+            changed = (
+                client.post(
+                    prefix + "/adjust",
+                    json={
+                        "version": draft["version"],
+                        "index": 0,
+                        "range": region,
+                        "header_rows": 1,
+                    },
+                )
+                .raise_for_status()
+                .json()
+            )
+            saved = (
+                client.post(prefix + "/import", json={"version": changed["version"]})
+                .raise_for_status()
+                .json()
+            )
+            assert saved["rows"] == 2 and len(saved["workbook"]["sources"]) == 2
+            assert saved["fde"]["handoff"]["outcome"] == "ready"
+            answer = client.post(
+                "/api/sources/" + saved["id"] + "/run",
+                json={"question": "合计", "plan": {"op": "sum", "field": "金额"}},
+            ).json()
+            assert answer["current"]["check"]["ok"] and answer["current"]["total"]["value"] == 75
     finally:
         docker("stop", "--time", "3", cid)

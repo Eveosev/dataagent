@@ -5,22 +5,19 @@ import json
 import math
 import sqlite3
 from contextlib import closing
-from datetime import date, datetime, time, timedelta
-from hashlib import file_digest, sha256
-from io import BytesIO, StringIO
-from itertools import chain, islice
+from datetime import date, datetime
+from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from dataagent_contracts.intake import SourceSelection
 from dataagent_data.adapters.parsers.delimited import detect_delimiter, detect_text
-from dataagent_data.adapters.parsers.excel import row_is_empty
 from dataagent_data.observation.database import probe_database
 from dataagent_data.observation.files import probe_file
-from dataagent_data.preparation.structure import recover_header_block
-from openpyxl.utils import get_column_letter
 
-from .sheet_store import SheetRows, open_sheet_book, write_sheet
+from .sheet_store import SheetRows
+from .workbook import Workbook
 
 MAX_BYTES = 8 * 1024**2
 MAX_ROWS, MAX_COLUMNS, MAX_CELLS = 10_000, 64, 120_000
@@ -57,82 +54,22 @@ def is_workbook(name):
     return Path(name).suffix.lower() == ".xlsx"
 
 
-def _sheet_rows(sheet):
-    # An Excel "used range" can include the entire formatted sheet or be stale.
-    # Let the read-only parser supply actual rows, never allocate the dimension rectangle.
-    sheet.reset_dimensions()
-    for number, cells in enumerate(sheet.iter_rows(min_row=1, min_col=1), 1):
-        if number > 1_048_576 or len(cells) > 16_384:
-            raise InputError("工作表包含无效的 Excel 单元格坐标")
-        if any(cell.data_type == "f" for cell in cells):
-            raise InputError("工作表含公式，请粘贴成值后重新导入，避免缓存值过期")
-        row = [cell.value for cell in cells]
-        if row_is_empty(row):
-            continue
-        while row and (row[-1] is None or not str(row[-1]).strip()):
-            row.pop()
-        yield number, row
+def validate_name(name):
+    if not name.strip() or len(name) > 180 or any(ord(c) < 32 or c in r"\/" for c in name):
+        raise InputError("请使用不含路径的文件名")
 
 
-def _excel_value(value):
-    if isinstance(value, (datetime, date, time)):
-        return value.isoformat()
-    if isinstance(value, timedelta):
-        value = value.total_seconds()
-    if isinstance(value, str):
-        return value if value.strip() else None
-    scalar = _scalar(value)
-    return str(scalar) if scalar is not None else None
-
-
-def _workbook(host, name, data, key, db):
-    stream = BytesIO(data) if isinstance(data, (bytes, bytearray)) else data
-    if not stream.seek(0, 2):
-        raise InputError("工作簿为空，请选择包含数据的 Excel 文件")
-    stream.seek(0)
-    digest = file_digest(stream, "sha256").hexdigest()
-    stream.seek(0)
-    with open_sheet_book(stream) as book:
-        if len(book.worksheets) != 1:
-            raise InputError("请仅保留一个包含业务数据的工作表，避免合并不同口径")
-        sheet = book.worksheets[0]
-        rows = _sheet_rows(sheet)
-        # Header recovery examines at most three header lines and the first data row.
-        head = list(islice(rows, 4))
-        if len(head) < 2:
-            raise InputError("未读到数据行，请检查表头和内容")
-        left = min(
-            next(i for i, v in enumerate(row) if v is not None and str(v).strip())
-            for _, row in head
+def _workbook(host, name, data, key, db, table):
+    # Single-source consumers can name a worksheet. The Studio workspace uses
+    # the same scanner and saves all selected ranges in one transaction.
+    with closing(Workbook(name, data)) as book:
+        region = next(
+            (r for r in book.local_regions() if not table or book.sheets[r.sheet].title == table),
+            None,
         )
-        layout = recover_header_block([row[left:] for _, row in head])
-        fields = layout.columns
-        _header(fields)
-        end = left + len(fields)
-
-        def records():
-            for number, row in chain(head[layout.header_rows :], rows):
-                if len(row) > end or not row_is_empty(row[:left]):
-                    raise InputError(f"工作表第 {number} 行超出表头范围，请检查表头或分表导入")
-                values = [_excel_value(value) for value in row[left:]]
-                yield number, values + [None] * (len(fields) - len(values))
-
-        columns = write_sheet(db, host, key, fields, records())
-        location = {"sheet": sheet.title, "column": get_column_letter(left + 1)}
-    shape = [(c["name"], c["kind"]) for c in columns]
-    return {
-        "id": key,
-        "name": name,
-        "table": None,
-        "kind": "xlsx",
-        "rows": columns[0]["rows"],
-        "revision": "sha256:" + digest,
-        "sha256": digest,
-        "schema": sha256(json.dumps([None, shape], sort_keys=True).encode()).hexdigest(),
-        "columns": columns,
-        "warnings": [],
-        "_sheet": location,
-    }
+        if not region:
+            raise InputError("所选工作表没有可读取的数据")
+        return book.snapshot(db, host, key, region)
 
 
 def _json_records(data, ext):
@@ -279,16 +216,13 @@ def _read(name, data, table, source_id):
 
 
 def ingest(host, name, data, source_id, table=None, *, db=None):
-    if not name.strip() or len(name) > 180 or any(ord(c) < 32 or c in r"\/" for c in name):
-        raise InputError("请使用不含路径的文件名")
+    validate_name(name)
     if is_workbook(name):
-        if table:
-            raise InputError("只有 SQLite 数据源可以指定表")
         try:
             if db is not None:
-                return _workbook(host, name, data, source_id, db)
+                return _workbook(host, name, data, source_id, db, table)
             with closing(sqlite3.connect("")) as temp:
-                source = _workbook(host, name, data, source_id, temp)
+                source = _workbook(host, name, data, source_id, temp, table)
                 rows = SheetRows(None, source_id, source["columns"], source.pop("_sheet"))
                 source.update(rows.materialize(temp))
                 return source

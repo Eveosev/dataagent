@@ -1,0 +1,356 @@
+.da-form .da-x-check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.da-x-check input[type='checkbox'],
+.da-x-item input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--da-blue);
+  cursor: pointer;
+}
+.da-x-auto {
+  margin-top: 12px;
+}
+.da-x-check:has(input:not(:checked)) + .da-x-auto,
+.da-x-check:has(input:checked) ~ .da-x-default {
+  display: none;
+}
+.da-x-link {
+  padding: 0;
+  border: 0;
+  color: var(--da-blue);
+  background: transparent;
+  font-size: 13px;
+}
+.da-x-link:hover {
+  text-decoration: underline;
+}
+.da-explore {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 100%;
+  overflow-wrap: anywhere;
+}
+.da-explore .da-x-head,
+.da-x-heading,
+.da-workbook > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.da-explore .da-x-head h3 {
+  font-size: 17px;
+}
+.da-x-head .da-x-link,
+.da-x-heading .da-x-link {
+  margin-left: auto;
+}
+.da-explore.da-form .da-x-goal {
+  gap: 8px;
+}
+.da-x-goal > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.da-x-goal > div + div {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.da-x-goal .da-btn,
+.da-x-adjust .da-btn {
+  min-height: 40px;
+}
+.da-x-goal .da-btn {
+  color: var(--da-blue);
+  background: var(--da-light);
+  border-color: #d2e0f7;
+}
+.da-x-goal small {
+  overflow-wrap: anywhere;
+}
+.da-explore small,
+.da-explore .da-x-goal label {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--da-mute);
+}
+.da-explore p {
+  margin: 0;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.da-x-summary {
+  background: #eef4fc;
+  padding: 12px 15px;
+  color: #254372;
+  border-radius: 11px;
+  line-height: 1.6;
+}
+.da-x-summary > div {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.da-x-summary .icon,
+.da-workbook .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--da-blue);
+  flex: none;
+  margin-top: 2px;
+}
+.da-x-summary .da-x-steps {
+  margin: 5px 0 0 27px;
+  font-size: 12px;
+}
+.da-x-steps ul {
+  padding: 0 0 0 16px;
+  margin: 5px 0;
+}
+.da-x-body {
+  display: grid;
+  grid-template-columns: minmax(180px, 27%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.da-x-body aside {
+  min-width: 0;
+}
+.da-x-body aside details {
+  padding-left: 10px;
+  font-size: 12px;
+}
+.da-x-body aside details p {
+  font-size: 12px;
+  color: var(--da-mute);
+}
+.da-x-list {
+  display: grid;
+  gap: 5px;
+  max-height: 55vh;
+  overflow: auto;
+}
+.da-x-item {
+  display: flex;
+  gap: 10px;
+  padding-left: 10px;
+  align-items: center;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+.da-x-item:hover {
+  background: #f2f6fb;
+}
+.da-x-item.current {
+  background: #edf3ff;
+  border-color: #cdddf6;
+}
+.da-x-item button {
+  flex: 1;
+  text-align: left;
+  color: var(--da-ink);
+  min-width: 0;
+  padding: 11px 8px 11px 0;
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  font-weight: 570;
+}
+.da-x-item span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.da-x-item em {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--da-blue);
+  font-style: normal;
+}
+.da-x-item small {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.da-x-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 16px;
+  border: 1px solid var(--da-divider);
+  background: white;
+  border-radius: 12px;
+}
+.da-x-panel .da-x-adjust {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(74px, 22%) auto;
+  align-items: end;
+  gap: 10px;
+  margin: 5px 0 -4px;
+}
+.da-x-panel .da-scroll {
+  max-height: 36vh;
+  border: 1px solid var(--da-divider);
+  border-radius: 9px;
+  margin-top: 4px;
+}
+.da-x-sum {
+  padding: 9px 11px;
+  border-left: 3px solid #db981b;
+  background: #fff6e3;
+  color: #725319;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.da-x-sum .da-x-link {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.da-x-panel table.da-grid {
+  min-width: 0;
+}
+.da-x-panel table.da-grid :first-child:is(td, th) {
+  width: 1%;
+  color: var(--da-mute);
+}
+.da-x-panel table.da-grid tbody th {
+  text-align: center;
+}
+.da-x-panel table.da-grid :is(td, th) {
+  padding: 8px 11px;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.da-x-panel table.da-grid tbody th {
+  position: static;
+  background: #f7f9fc;
+  font-weight: 400;
+  border-bottom: 1px solid var(--da-divider);
+}
+.da-x-panel table.da-grid tr.da-x-omitted :is(td, th) {
+  color: #6b7584;
+  background: #f2f3f6;
+}
+.da-explore footer {
+  display: flex;
+  margin-top: auto;
+  border-top: 1px solid var(--da-divider);
+  background: #fbfdff;
+  padding: 14px 0 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky;
+  z-index: 2;
+  bottom: -18px;
+  padding-bottom: 14px;
+  margin-bottom: -14px;
+}
+.da-x-status {
+  display: block;
+  color: var(--da-blue);
+  line-height: 1.5;
+}
+.da-x-status.error {
+  color: #aa3527;
+}
+.da-explore footer .da-btn {
+  font-size: 14px;
+  min-height: 40px;
+  padding-inline: 22px;
+}
+.da-workbook {
+  border-top: 1px solid var(--da-divider);
+  padding-top: 14px;
+  margin-top: 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.da-workbook p {
+  margin: 8px 0 0;
+}
+.da-workbook .da-x-questions {
+  margin-top: 12px;
+}
+.da-x-questions .da-btn {
+  white-space: normal;
+  text-align: left;
+  min-width: 0;
+}
+@media (max-width: 690px) {
+  .da-x-panel table.da-grid :is(td, th) {
+    padding-inline: 7px;
+  }
+  .da-x-panel table.da-grid tbody tr.da-x-omitted th {
+    white-space: normal;
+    min-width: 44px;
+  }
+  .da-explore {
+    gap: 12px;
+  }
+  .da-x-body {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .da-x-list {
+    display: flex;
+    gap: 6px;
+  }
+  .da-x-item {
+    flex: none;
+    width: max-content;
+    max-width: 85%;
+    gap: 7px;
+  }
+  .da-x-item button {
+    padding: 8px 10px 8px 0;
+  }
+  .da-x-body aside details {
+    margin: 6px 0 0;
+  }
+  .da-x-head .da-x-link {
+    margin-left: 0;
+  }
+  .da-x-panel {
+    padding: 12px;
+    gap: 7px;
+  }
+  .da-x-panel .da-x-adjust {
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr) 70px auto;
+  }
+  .da-x-panel .da-x-adjust .da-btn {
+    padding-inline: 8px;
+  }
+  .da-x-goal > div {
+    gap: 6px;
+  }
+  .da-explore footer .da-btn {
+    padding-inline: 12px;
+  }
+  .da-explore footer {
+    padding-top: 10px;
+    gap: 8px;
+  }
+}

@@ -2,7 +2,7 @@
 
 DataAgent 可以在本地分析表格、核对业务口径、追溯每个数字的来源。你可以直接打开工作台，也可以在脚本或自己的应用里调用数据处理能力。
 
-**[DataAgent 产品与交互设计 · Figma](https://www.figma.com/design/X41Kfjm3yrrOMY65WvXacA/DataAgent?node-id=6-2)**　·　[SkyLive 交互图](https://www.figma.com/design/X41Kfjm3yrrOMY65WvXacA/DataAgent?node-id=6-3)　·　[播放原型](https://www.figma.com/proto/X41Kfjm3yrrOMY65WvXacA/DataAgent?page-id=2%3A2&node-id=5-13&starting-point-node-id=5%3A13&scaling=scale-down&content-scaling=fixed)
+**[DataAgent 产品与交互设计 · Figma](https://www.figma.com/design/X41Kfjm3yrrOMY65WvXacA/DataAgent?node-id=6-2)**　·　[工作簿探索交互图](https://www.figma.com/design/X41Kfjm3yrrOMY65WvXacA/DataAgent?node-id=40-276)　·　[SkyLive 交互图](https://www.figma.com/design/X41Kfjm3yrrOMY65WvXacA/DataAgent?node-id=6-3)　·　[播放原型](https://www.figma.com/proto/X41Kfjm3yrrOMY65WvXacA/DataAgent?page-id=2%3A2&node-id=5-13&starting-point-node-id=5%3A13&scaling=scale-down&content-scaling=fixed)
 
 所有模块的设计稿和原型统一维护在这份 Figma 文件中。新增模块时，在同一文件内新建页面并更新「00 · 设计索引与交互图」。SkyLive 原型使用合成订单演示选区追问、语音输入和预览确认，语音与模型反馈均为模拟。
 
@@ -25,7 +25,7 @@ DataAgent 可以在本地分析表格、核对业务口径、追溯每个数字�
 ```
 
 1. 新工作区自带 [1,728 条合成订单](standard/samples/orders.csv)，无需模型密钥。打开「分析本季度各区域营收及环比变化」，应看到第三季度营收 **8,436,758 元**，环比增长 **22.45%**。
-2. 追问「改为按渠道分组」。点「采用结果」后，用「明细」检查订单，点「SQL」查看查询和参数。换用自己的数据时，点「导入数据」选择 CSV、Excel、JSON 或 SQLite 文件。
+2. 追问「改为按渠道分组」。点「采用结果」后，用「明细」检查订单，点「SQL」查看查询和参数。换用自己的数据时，点「导入数据」选择 CSV、Excel、JSON 或 SQLite 文件。可以直接上传整本 Excel，在[工作簿探索](standard/README.md#探索-excel-工作簿)中让 AI 检查表间关系、推荐分析范围和核对重复合计，确认后分别保存各个区域。
 3. 使用 OpenAI 或兼容服务时，在左下角[设置 → 模型 API](standard/README.md#在设置页配置模型)填写 Base URL、API Key、Model 和 Thinking Effort。可先选「模型默认」，测试连接后保存。支持 Chat Completions 和 Responses。勾选「使用模型」后，工作台将本次问题和字段结构发给模型，待你确认计划后在本地执行。
 4. 点右上角 **SkyLive**，展开图表右下方的浮标，输入「哪个区域营收最高？」。点「追问华东」按渠道预览，确认后再采用。连续语音在左下角「设置 → 实时语音」单独接入，见 [SkyLive 使用指南](standard/README.md#启动-skylive-实时协作) 和 [DGX Spark 自部署接入](standard/README.md#使用自部署的-minicpm-o-45)。
 
