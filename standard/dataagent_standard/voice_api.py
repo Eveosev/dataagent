@@ -148,9 +148,7 @@ async def relay(peer, session, options):
     if video and config.protocol not in ("minicpm", "minicpm-legacy"):
         raise VoiceError("当前协议未开启图表图像能力。")
     if local and (
-        sidecar
-        or config.protocol != "agentcpm-o5"
-        or not await asyncio.to_thread(local_dictation.available)
+        sidecar or not config.is_o5 or not await asyncio.to_thread(local_dictation.available)
     ):
         raise VoiceError("本机中文听写不可用，请取消勾选后重试。")
     token = secrets.token_hex(16)

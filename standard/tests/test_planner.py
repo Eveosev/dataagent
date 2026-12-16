@@ -37,7 +37,8 @@ def test_local_followup_and_clarification():
             local_plan(unknown, SOURCE, METRICS)
 
 
-def test_cpmrt_contract_with_loopback_provider(monkeypatch):
+@pytest.mark.parametrize("effort", ["", "none", "low", "medium", "high", "minimal", "xhigh", "max"])
+def test_cpmrt_contract_with_loopback_provider(monkeypatch, effort):
     # Exercise the real bundled runtime against a local HTTP fixture. No live provider credentials.
     exchanges = []
 
@@ -85,10 +86,13 @@ def test_cpmrt_contract_with_loopback_provider(monkeypatch):
             monkeypatch.setenv("DATAAGENT_MODEL_URL", f"http://127.0.0.1:{server.server_port}/v1")
             monkeypatch.setenv("DATAAGENT_MODEL", "fixture")
             monkeypatch.setenv("DATAAGENT_MODEL_KEY", "loopback-only")
+            monkeypatch.setenv("DATAAGENT_MODEL_REASONING_EFFORT", effort)
             assert model_plan("按区域看金额", SOURCE) == Plan(op="sum", field="金额", group="区域")
         finally:
             server.shutdown()
             t.join()
     assert len(exchanges) == 1
+    assert exchanges[0].get("reasoning_effort") == (effort or None)
+    assert ("reasoning_effort" in exchanges[0]) == bool(effort)
     prompt = json.dumps(exchanges[0]["messages"], ensure_ascii=False)
     assert "机密字段样本" not in prompt and "按区域看金额" in prompt

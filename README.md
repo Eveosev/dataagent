@@ -26,7 +26,7 @@ DataAgent 可以在本地分析表格、核对业务口径、追溯每个数字�
 
 1. 新工作区自带 [1,728 条合成订单](standard/samples/orders.csv)，无需模型密钥。打开「分析本季度各区域营收及环比变化」，应看到第三季度营收 **8,436,758 元**，环比增长 **22.45%**。
 2. 追问「改为按渠道分组」。点「采用结果」后，用「明细」检查订单，点「SQL」查看查询和参数。换用自己的数据时，点「导入数据」选择 CSV、Excel、JSON 或 SQLite 文件。
-3. 如需使用兼容 OpenAI 的模型，`standard` 分支可在左下角「设置 → 模型 API」填写地址、模型名和密钥，测试并保存。`main` 支持通过启动环境变量配置，详见[运行指南](standard/README.md)。勾选模型后，工作台将本次问题和字段结构发给模型，待你确认计划后在本地执行。
+3. 使用 OpenAI 或兼容服务时，在左下角[设置 → 模型 API](standard/README.md#在设置页配置模型)填写 Base URL、API Key、Model 和 Thinking Effort。可先选「模型默认」，测试连接后保存。支持 Chat Completions 和 Responses。勾选「使用模型」后，工作台将本次问题和字段结构发给模型，待你确认计划后在本地执行。
 4. 点右上角 **SkyLive**，展开图表右下方的浮标，输入「哪个区域营收最高？」。点「追问华东」按渠道预览，确认后再采用。连续语音在左下角「设置 → 实时语音」单独接入，见 [SkyLive 使用指南](standard/README.md#启动-skylive-实时协作) 和 [DGX Spark 自部署接入](standard/README.md#使用自部署的-minicpm-o-45)。
 
 <details>

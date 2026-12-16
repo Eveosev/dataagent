@@ -2,16 +2,22 @@ import { h, icon, badge, call } from './common.js'
 import { platform } from './pages.js'
 
 const dgxModel = 'MiniCPM-o-4_5-Q4_K_M'
+const openaiBase = 'https://api.openai.com/v1'
 const protocols = {
   openai: [
     'OpenAI Realtime',
-    'wss://api.example.com/v1/realtime',
-    '填写服务根地址、/v1 或完整的实时地址。模型 ID 会加入连接参数。',
+    openaiBase,
+    '支持 HTTPS 或 WSS。可填 /v1 或完整的实时地址，模型 ID 会加入连接参数。',
+  ],
+  'o5-realtime': [
+    'AgentCPM O5 · 自定义接口',
+    'wss://host/agentcpm',
+    '填写 O5 v4 语音接口的完整地址。仅填域名时使用 /agentcpm，自动添加 mode=audio。',
   ],
   'agentcpm-o5': [
     'MiniCPM-o 4.5 · DGX Spark（AgentCPM O5）',
     'ws://127.0.0.1:8045/agentcpm',
-    '请保持本机 SSH 隧道连接。仅支持语音，无需密钥。同时只能进行一通对话，每通最长 10 分钟。',
+    '仅限本机 SSH 隧道，无需密钥。模型需与 /health 一致。其他部署可选「AgentCPM O5 · 自定义接口」。',
   ],
   minicpm: [
     'MiniCPM-o · OpenBMB Realtime',
@@ -36,6 +42,35 @@ function protocolFields(s) {
     .join('')}</select></label>`
 }
 
+function modelFields(s, duplex) {
+  const levels = duplex
+    ? ['minimal', 'low', 'medium', 'high', 'xhigh']
+    : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  return `<div class="da-model-fields">
+    <div class="da-model-row">
+      <label>Model · 模型名称
+        <input name="model" required maxlength="256" spellcheck="false" autocapitalize="off"
+          placeholder="填写服务商提供的模型 ID" value="${h(s.model)}">
+      </label>
+      <label class="da-effort">Thinking Effort · 推理强度
+        <select name="reasoning_effort" aria-describedby="${duplex ? 'voice' : 'model'}-effort-hint">
+          <option value="">模型默认</option>
+          ${levels.map((level) => `<option value="${level}" ${s.reasoning_effort === level ? 'selected' : ''}>${level}</option>`).join('')}
+        </select>
+      </label>
+    </div>
+    <small class="da-effort-hint" id="${duplex ? 'voice' : 'model'}-effort-hint">默认不发送推理参数。${duplex ? '仅支持推理的 Realtime 模型可指定档位。' : '可选档位由模型决定，较高的档位可能增加耗时和费用。'}</small>
+    ${
+      duplex
+        ? `<div class="da-o5-profile" hidden>
+      <label class="da-setting-check"><input type="checkbox" name="use_model_profile" ${s.use_model_profile ? 'checked' : ''}>用模型 ID 选择 O5 网关配置</label>
+      <small>仅在网关支持 checkpoint_profile_id 时勾选。默认由部署决定模型，名称用于显示。</small>
+    </div>`
+        : ''
+    }
+  </div>`
+}
+
 function voiceOptions(s) {
   return `<details class="da-voice-options"><summary>声音与转写选项</summary>
     <label>声音 ID<input name="voice" value="${h(s.voice)}" maxlength="128" placeholder="留空使用服务默认声音"></label>
@@ -45,7 +80,7 @@ function voiceOptions(s) {
     <small>开启后会发出当前解答或汇总值，可能含分组名称和金额。默认只回填处理状态。</small></details>`
 }
 
-const voiceHelp = `<dt>接入流程</dt><dd>选择实时协议，填写服务地址、模型名称和可选密钥。测试握手后保存，返回分析工作台。</dd>
+const voiceHelp = `<dt>更换服务</dt><dd>填写新地址和模型，测试连接后保存。下次开麦会使用新配置。切换服务时需重新填写密钥。</dd>
   <dt>开始连续对话</dt><dd>点击 SkyLive 浮标，再点击麦克风并确认。可边听边说，静音、插话或随时结束。后台和弹窗会关闭麦克风。</dd>
   <dt>模型能力</dt><dd>OpenAI 默认使用分析工具。DGX Spark 只返回模型的语音和字幕。支持本机中文听写的 Mac 可直接识别提问，使用模型复述时需先核对。也可单独授权浏览器同步听写。</dd>
   <dt>数据边界</dt><dd>测试只交换会话配置，服务商可能计费。连续对话会向该地址传输声音。默认不发送图表和数据行。预览需手动采用。</dd>`
@@ -56,16 +91,18 @@ function connectionForm(s, duplex) {
   const saved = s.source === 'workspace'
   return `<section class="da-surface da-settings-panel">
     <div class="da-form">
-      <div class="da-row"><h2>${duplex ? '全双工语音' : '模型连接'}</h2>${badge(status, s.ready ? 'ok' : '')}</div>
-      <p class="da-sub">${duplex ? '单独配置 SkyLive 的实时连接，支持 WSS 和本机 WS。' : '支持兼容 OpenAI Chat Completions 的模型服务。'}</p>
+      <div class="da-row"><h2>${duplex ? '全双工语音' : 'OpenAI 兼容接口'}</h2>${badge(status, s.ready ? 'ok' : '')}</div>
+      <p class="da-sub">${duplex ? '为 SkyLive 单独配置实时语音服务。语音与文字模型的密钥相互独立。' : '用于模型问数和 SkyLive 文字分析。连续对话请在「实时语音」中配置。'}</p>
       <form id="${duplex ? 'duplex' : 'model'}-settings" autocomplete="off">
         ${duplex ? protocolFields(s) : ''}
-        <label>API 地址 <input type="url" required name="base_url" maxlength="2048" spellcheck="false"
-          autocapitalize="off" placeholder="https://api.example.com/v1" value="${h(s.base_url)}">
-          <small class="da-address-hint">支持 HTTPS 和本机 HTTP，可直接粘贴完整的请求地址。</small>
-        </label>
-        <label>模型名称 <input name="model" required maxlength="256" spellcheck="false" autocapitalize="off"
-          placeholder="填写服务商提供的模型 ID" value="${h(s.model)}"></label>
+        <div class="da-address">
+          <label>Base URL · 接口地址 <input type="url" required name="base_url" maxlength="2048" spellcheck="false"
+            autocapitalize="off" placeholder="${openaiBase}" value="${h(s.base_url)}">
+          </label>
+          <button type="button" name="useOfficial" class="da-fill-address">填入 OpenAI 地址</button>
+          <small class="da-address-hint">默认使用 Chat Completions。要用 Responses，请填写以 /responses 结尾的完整地址。</small>
+          <small class="da-endpoint" dir="auto"></small>
+        </div>
         <div class="da-key">
           <label>API Key <input type="password" name="api_key" maxlength="8192" autocomplete="new-password"
             spellcheck="false" autocapitalize="off"></label>
@@ -75,6 +112,7 @@ function connectionForm(s, duplex) {
           <label class="da-setting-check"><input type="checkbox" name="remember" ${s.remember ? 'checked' : ''}>在此工作区记住密钥</label>
           <small class="da-storage"></small>
         </div>
+        ${modelFields(s, duplex)}
         ${duplex ? voiceOptions(s) : ''}
         <div class="da-settings-actions">
           <button class="da-btn primary" type="submit">保存配置</button>
@@ -164,30 +202,96 @@ export function settings(root, state, runtime, safe, updated, showPlatform = fal
     const sameService = () =>
       f.base_url.value.trim() === s.base_url && (!duplex || f.protocol.value === s.protocol)
     let previous = s.protocol
+    let previousUrl = s.base_url
+    let keyTarget = ''
+    let previewTimer
+    let previewId = 0
+    const isOpenAI = () => !duplex || f.protocol.value === 'openai'
     const dgx = () => duplex && f.protocol.value === 'agentcpm-o5'
-    function sync() {
+    const customO5 = () => duplex && f.protocol.value === 'o5-realtime'
+    function preview() {
+      clearTimeout(previewTimer)
+      const id = ++previewId
+      const target = form.querySelector('.da-endpoint')
+      target.textContent = ''
+      target.classList.remove('invalid')
+      const base_url = f.base_url.value.trim()
+      const model = f.model.value.trim()
+      if (!base_url || (duplex && !model)) return
+      // Resolve the address using the same code as the transport. No API key,
+      // chat data or external network call is needed for the local preview.
+      previewTimer = setTimeout(async () => {
+        if (!form.isConnected) return
+        try {
+          const info = await call(
+            'settings/' + service + '/preview',
+            duplex ? { base_url, protocol: f.protocol.value, model } : { base_url },
+          )
+          if (id === previewId) target.textContent = '实际连接  ' + info.endpoint
+        } catch (e) {
+          if (id === previewId && e.status === 422) {
+            target.textContent = e.message
+            target.classList.add('invalid')
+          }
+        }
+      }, 180)
+    }
+    function sync(event) {
+      const changed = event?.target
+      const switched = duplex && previous !== f.protocol.value
+      if (switched) {
+        f.base_url.value = dgx() ? protocols[f.protocol.value][1] : ''
+        f.model.value = dgx() ? dgxModel : ''
+        f.voice.value = f.transcription.value = ''
+        f.reasoning_effort.value = ''
+        previous = f.protocol.value
+      }
+      if (duplex && isOpenAI() && changed === f.base_url && event.data?.length !== 1) {
+        const pasted = f.base_url.value.trim().match(/^([^?#]+)\?model=([a-zA-Z0-9_.%/+-]+)$/)
+        if (pasted) {
+          f.model.value = new URLSearchParams('model=' + pasted[2]).get('model')
+          f.base_url.value = pasted[1]
+        }
+      }
+      const address = f.base_url.value.trim()
+      if (switched || address !== previousUrl) {
+        if (switched || (keyTarget && address !== keyTarget)) {
+          f.api_key.value = ''
+          keyTarget = ''
+        }
+        f.remember.checked = false
+        if (duplex) {
+          f.share_summary.checked = false
+          f.use_model_profile.checked = false
+        }
+        previousUrl = address
+      }
+      if (changed === f.api_key || (changed === f.base_url && event.data?.length !== 1))
+        keyTarget = f.api_key.value ? address : ''
+      form.classList.toggle('da-openai', isOpenAI())
+      if (changed) {
+        const status = container.querySelector('.da-tag')
+        status.textContent = '待保存'
+        status.classList.remove('ok')
+      }
+      f.useOfficial.hidden = !isOpenAI() || address === openaiBase
       if (duplex) {
         const [, example, description] = protocols[f.protocol.value]
-        if (previous !== f.protocol.value) {
-          if (dgx() || previous === 'agentcpm-o5') {
-            f.base_url.value = dgx() ? example : ''
-            f.model.value = dgx() ? dgxModel : ''
-            f.api_key.value = ''
-            f.remember.checked = false
-          }
-          previous = f.protocol.value
-        }
         form.querySelector('.da-key').hidden = dgx()
         form.querySelector('.da-key-storage').hidden = dgx()
         f.base_url.placeholder = example
         form.querySelector('.da-address-hint').textContent = description
-        form.querySelector('.da-voice-options').hidden = f.protocol.value !== 'openai'
+        form.querySelector('.da-voice-options').hidden = !isOpenAI()
+        form.querySelector('.da-o5-profile').hidden = !customO5()
+        form.querySelector('.da-effort').hidden = !isOpenAI()
+        form.querySelector('.da-effort-hint').hidden = !isOpenAI()
         f.model.placeholder = dgx()
           ? dgxModel
           : f.protocol.value.startsWith('minicpm')
             ? '如 MiniCPM-o-4.5'
             : '填写服务商提供的模型 ID'
       }
+      if (!event || switched || changed === f.base_url || (duplex && changed === f.model)) preview()
       const same = sameService()
       const keep = s.has_key && same && !f.api_key.value
       f.keyless.parentElement.hidden = !(keep || (s.needs_key && same && !f.api_key.value))
@@ -211,6 +315,15 @@ export function settings(root, state, runtime, safe, updated, showPlatform = fal
       message('')
     }
     form.oninput = sync
+    // When the key was entered first, bind it once typing the first URL is complete.
+    f.base_url.onchange = () => {
+      if (f.api_key.value && !keyTarget) keyTarget = f.base_url.value.trim()
+    }
+    f.useOfficial.onclick = () => {
+      f.base_url.value = openaiBase
+      sync({ target: f.base_url })
+      f.api_key.focus()
+    }
     sync()
     if (s.error) message(s.error, 'error')
     else if (notice) message(notice, 'success')
@@ -218,6 +331,8 @@ export function settings(root, state, runtime, safe, updated, showPlatform = fal
     const draft = () => ({
       base_url: f.base_url.value.trim(),
       model: f.model.value.trim(),
+      ...(isOpenAI() ? { reasoning_effort: f.reasoning_effort.value } : {}),
+      ...(customO5() ? { use_model_profile: f.use_model_profile.checked } : {}),
       api_key: dgx() ? '' : f.api_key.value,
       reuse_key: s.has_key && sameService() && !f.api_key.value && !f.keyless.checked,
       ...(duplex ? { protocol: f.protocol.value } : {}),
@@ -249,9 +364,10 @@ export function settings(root, state, runtime, safe, updated, showPlatform = fal
         try {
           const next = await call('settings/' + service + (action ? '/' + action : ''), data)
           if (probe && duplex) {
-            const method = dgx()
-              ? 'AgentCPM O5 语音'
-              : { tool: '分析工具', transcription: '服务端转写', repeat: '受限复述' }[next.route]
+            const method =
+              dgx() || customO5()
+                ? 'AgentCPM O5 语音'
+                : { tool: '分析工具', transcription: '服务端转写', repeat: '受限复述' }[next.route]
             message(
               `握手成功。输入 ${next.input_rate / 1000} kHz，输出 ${next.output_rate / 1000} kHz，${method}。尚未发送音频或保存更改。`,
               'success',

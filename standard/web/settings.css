@@ -67,7 +67,63 @@
 }
 .da-settings-panel .da-form form {
   margin-top: 21px;
-  gap: 19px;
+  gap: 16px;
+}
+.da-address {
+  position: relative;
+}
+.da-address small:not(:empty),
+.da-model-fields small {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.da-address .da-endpoint {
+  color: var(--da-ink);
+}
+.da-openai .da-address:has(.da-endpoint:not(:empty)) .da-address-hint {
+  display: none;
+}
+.da-address .da-endpoint.invalid {
+  color: #a3383a;
+}
+.da-fill-address {
+  position: absolute;
+  top: -5px;
+  right: 0;
+  border: 0;
+  padding: 4px 0;
+  color: var(--da-blue);
+  background: transparent;
+  font-size: 13px;
+}
+.da-fill-address:hover {
+  text-decoration: underline;
+}
+.da-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 38%);
+  gap: 16px;
+}
+.da-model-row:has(.da-effort[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.da-o5-profile {
+  margin-top: 12px;
+}
+@media (max-width: 620px) {
+  .da-model-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .da-settings-panel .da-form select {
+    font-size: 16px;
+  }
+}
+@media (max-width: 370px) {
+  .da-fill-address {
+    position: static;
+    margin-top: 4px;
+  }
 }
 .da-settings-panel .da-form label.da-setting-check {
   display: flex;

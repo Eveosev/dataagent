@@ -33,7 +33,20 @@ def provider():
             requests.append((self.path, self.headers.get("Authorization"), body))
             msg = {"role": "assistant", "content": '{"op":"count","group":"区域"}'}
             base = {"id": "fixture", "model": MODEL, "created": 12345678}
-            if body.get("stream"):
+            if self.path.endswith("/responses"):
+                result = {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": [{"type": "output_text", "text": msg["content"]}],
+                        }
+                    ],
+                }
+                mime = "application/json"
+                data = json.dumps(result)
+            elif body.get("stream"):
                 base["object"] = "chat.completion.chunk"
                 mime = "text/event-stream"
                 data = ""
@@ -62,6 +75,47 @@ def provider():
             thread.join()
 
 
+def test_openai_shortcut_responses_and_default_effort(app, provider):
+    p = app
+    endpoint, requests = provider
+    nav(p, "设置")
+    form = p.locator("#model-settings")
+    url = form.locator("input[name=base_url]")
+    key = form.locator("input[name=api_key]")
+    effort = form.locator("[name=reasoning_effort]")
+    # A key entered before the URL may only follow the first selected address.
+    key.fill("fixture-before-url")
+    button(p, "填入 OpenAI 地址").click()
+    expect(url).to_have_value("https://api.openai.com/v1")
+    expect(form.locator(".da-endpoint")).to_contain_text(
+        "https://api.openai.com/v1/chat/completions"
+    )
+    expect(key).to_have_value("fixture-before-url")
+    url.fill(endpoint + "/responses")
+    expect(key).to_have_value("")
+    expect(form.locator(".da-endpoint")).to_contain_text(endpoint + "/responses")
+    form.locator("[name=model]").fill(MODEL)
+    key.fill(KEY)
+    effort.select_option("xhigh")
+    expect(p.locator(".da-model-panel .da-tag")).to_have_text("待保存")
+    button(p, "测试连接").click()
+    expect(form.get_by_role("status")).to_contain_text("连接成功", timeout=30000)
+    effort.select_option("")
+    button(p, "测试协作").click()
+    expect(form.get_by_role("status")).to_contain_text("协作连接成功", timeout=30000)
+    assert len(requests) == 2
+    for path, auth, body in requests:
+        assert path == "/v1/responses" and auth == f"Bearer {KEY}"
+        assert body["model"] == MODEL and body["store"] is False and body["input"]
+        assert "reasoning_effort" not in body and "messages" not in body
+    assert requests[0][2]["reasoning"] == {"effort": "xhigh"}
+    assert "reasoning" not in requests[1][2]
+    p.set_viewport_size({"width": 390, "height": 844})
+    expect(effort).to_be_visible()
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    shot(p, "model-settings-mobile")
+
+
 def test_model_settings(app, provider):
     p = app
     endpoint, requests = provider
@@ -70,6 +124,7 @@ def test_model_settings(app, provider):
     model = p.locator("input[name=model]")
     key = p.locator("input[name=api_key]")
     remember = p.locator("input[name=remember]")
+    effort = p.locator("#model-settings [name=reasoning_effort]")
     message = p.locator("#model-settings").get_by_role("status")
     status = p.locator(".da-model-panel .da-tag")
 
@@ -77,6 +132,7 @@ def test_model_settings(app, provider):
         url.fill(endpoint)
         model.fill(MODEL)
         key.fill(KEY)
+        effort.select_option("high", timeout=1800)
 
     expect(use_model).not_to_be_visible()
     expect(p.locator(".rail-footer").get_by_role("link", name="设置")).to_be_visible()
@@ -88,8 +144,12 @@ def test_model_settings(app, provider):
     expect(status).to_have_text("未配置")
     expect(key).to_have_attribute("type", "password")
     expect(remember).not_to_be_checked()
+    expect(effort).to_have_value("", timeout=1800)
     shot(p, "model-settings")
     fill()
+    expect(p.locator("#model-settings .da-endpoint")).to_contain_text(
+        endpoint + "/chat/completions"
+    )
     button(p, "测试连接").click()
     expect(message).to_contain_text("连接成功", timeout=30000)
     assert len(requests) == 1
@@ -100,6 +160,7 @@ def test_model_settings(app, provider):
     p.reload()
     expect(status).to_have_text("未配置")
     expect(model).not_to_have_value(MODEL)
+    expect(effort).to_have_value("")
     expect(key).to_have_value("")
     fill()
     remember.check()
@@ -109,6 +170,7 @@ def test_model_settings(app, provider):
     p.reload()
     expect(url).to_have_value(endpoint)
     expect(model).to_have_value(MODEL)
+    expect(effort).to_have_value("high")
     expect(key).to_have_value("")
     expect(remember).to_be_checked()
     expect(status).to_have_text("已配置")
@@ -131,12 +193,16 @@ def test_model_settings(app, provider):
     for path, auth, body in requests:
         assert path == "/v1/chat/completions"
         assert auth == f"Bearer {KEY}" and body["model"] == MODEL
+        assert body["reasoning_effort"] == "high"
     button(p, "运行分析").click()
     expect(p.locator(".da-primary-number")).to_have_text("1,728")
 
     # A changed endpoint must not inherit the saved API key, even for a probe.
     nav(p, "设置")
+    key.fill("another-test-key")
     url.fill(endpoint.removesuffix("/v1") + "/other/v1")
+    expect(key).to_have_value("")
+    expect(remember).not_to_be_checked()
     button(p, "测试连接").click()
     expect(message).to_contain_text("连接成功", timeout=30000)
     assert len(requests) == 3

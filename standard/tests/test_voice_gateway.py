@@ -45,6 +45,13 @@ def gateway(protocol, *, invalid=False, active=None, video=False):
                 assert session["type"] == "realtime"
                 assert session["audio"]["input"]["format"]["rate"] == 24000
                 assert session["audio"]["input"]["turn_detection"]["type"] == "server_vad"
+                if invalid == "effort":
+                    send("error", error={"message": KEY, "param": "session.reasoning.effort"})
+                    return
+                if invalid == "different_effort":
+                    session["reasoning"] = {"effort": "low"}
+                    send("session.updated", session=session)
+                    return
                 if invalid:
                     send("error", error={"message": KEY, "code": "invalid_api_key"})
                     return
@@ -144,6 +151,53 @@ def session_path(client):
     run = client.get("/api/sources/" + source).json()["history"][0]["id"]
     state = client.post("/api/analysis/sessions", json={"run": run}).json()
     return "/api/analysis/sessions/" + state["session"], state
+
+
+@pytest.mark.parametrize("effort", ["", "minimal", "low", "medium", "high", "xhigh"])
+def test_realtime_effort_reaches_probe_and_live_session(client, effort):
+    path, _ = session_path(client)
+    with gateway("openai") as (cfg, events):
+        draft = dict(cfg, reasoning_effort=effort)
+        assert client.post(ENDPOINT + "/test", json=draft).is_success
+        assert not client.get(ENDPOINT).json()["ready"]
+        saved = client.post(ENDPOINT, json=draft).json()
+        assert saved["reasoning_effort"] == effort
+        with connect(client, path) as ws:
+            startup(ws, saved)
+            ws.send_json({"type": "close"})
+    assert len(events) == 2
+    for event in events:
+        session = event["session"]
+        assert session.get("reasoning") == ({"effort": effort} if effort else None)
+        assert "reasoning_effort" not in session and KEY not in json.dumps(session)
+
+
+@pytest.mark.parametrize("reason", ["effort", "different_effort"])
+def test_realtime_rejected_effort_does_not_save_or_return_provider_content(client, reason):
+    with gateway("openai", invalid=reason) as (cfg, events):
+        result = client.post(ENDPOINT + "/test", json=dict(cfg, reasoning_effort="high"))
+        assert result.status_code == 422 and "模型默认" in result.text and KEY not in result.text
+        assert not client.get(ENDPOINT).json()["ready"]
+        assert len(events) == 1
+
+
+def test_realtime_effort_never_leaks_to_other_protocols(client):
+    for protocol, effort in (
+        ("openai", "none"),
+        ("openai", "max"),
+        ("minicpm", "high"),
+        ("vllm", "minimal"),
+    ):
+        result = client.post(
+            ENDPOINT,
+            json={
+                "base_url": "https://voice.test",
+                "protocol": protocol,
+                "model": "test",
+                "reasoning_effort": effort,
+            },
+        )
+        assert result.status_code == 422 and "推理强度" in result.text
 
 
 def connect(client, path, origin=URL):

@@ -51,20 +51,21 @@ cd standard
 
 **模型辅助分析**
 
-1. 在「设置 → 模型 API」填兼容 OpenAI Chat Completions 的地址、模型名和密钥。点「测试协作」发送一条固定消息，可能产生费用。保存后，在协作选项中勾选模型。
+1. 在「设置 → 模型 API」[配置文字模型](#在设置页配置模型)。点「测试协作」发送一条固定消息，可能产生费用。保存后，在协作选项中勾选模型。文字分析不依赖 DGX 或实时语音服务。
 2. 开启后会发送本次问题、可用维度名、视图结构和选区引用。服务端通过 `/chat/completions` 接收 SSE 或普通 JSON，校验动作并在本地计算。此接口不附带原始记录、截图、历史消息、SQL 和计算结果。请先检查问题中的敏感信息。
 3. 模型提出的筛选、分组和图形调整默认需要核对，勾选「直接试算」可跳过建议核对。预览仍需手动采用。点「停止」或直接改口可以丢弃旧响应。服务端是否终止推理以服务商回执为准。
 
 ### 接入全双工模型
 
-1. 左下角 **设置 → 实时语音**（`#settings/duplex`）中选择协议，填写实时地址、模型名称和可选的 API Key。此配置与「模型 API」独立。支持 WSS / HTTPS，本机回环地址也能用 WS / HTTP。地址中不要放凭据。
+1. 打开左下角 **设置 → 实时语音**（`#settings/duplex`），选择协议，填写 Base URL、API Key 和实时模型 ID。选 **OpenAI Realtime** 可点「填入 OpenAI 地址」，支持推理的语音模型可另选 Thinking Effort。文字和语音配置分别保存，更换服务后需重填密钥。支持 WSS / HTTPS，本机回环地址也可用 WS / HTTP。地址中不要放凭据。
 2. 点 **测试连接**。测试只握手和交换会话参数，可能产生费用，不请求麦克风权限，不发送音频、图表或订单。核对返回的采样率和输入方式，再点 **保存配置**。握手成功后，还需在真实设备上验证语音和打断。
 3. 返回工作台，点 **SkyLive → 浮标 → 麦克风 → 开始连续对话**，允许麦克风。使用本机地址或 HTTPS。可用上面的三句示例验证指代、金额和贡献率，再尝试「等等，换华南」，核对 1,877,020 元。说话时可以插话，也可以点停止、静音或结束连续对话。切到后台、打开弹窗、离开协作会关闭采音。
 4. 进入「追踪记录」查看语音连接、语音问题、核对、结果回填和打断。追踪库不保存音频、图像、原始转写或密钥。采用后分析历史会保留已提交的问题。
 
 | 服务协议 | 地址示例 | 输入和反馈 |
 | --- | --- | --- |
-| [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-websocket/) | `wss://host/v1/realtime` | 24 kHz PCM16。默认使用 `analyze_view` 工具，按原调用 ID 回填处理状态。填入转写模型后改用最终转写。可选授权回传已核验的结果摘要，可能包含分组和金额。 |
+| [OpenAI Realtime](https://developers.openai.com/api/docs/guides/realtime-websocket/) | `https://api.openai.com/v1` 或 `wss://host/v1/realtime` | 连接时带上所选模型 ID，推理档位可选。24 kHz PCM16。默认使用 `analyze_view` 工具，按原调用 ID 回填处理状态。填入转写模型后改用最终转写。可选授权回传已核验的结果摘要，可能包含分组和金额。 |
+| AgentCPM O5 · 自定义接口 | `wss://host/agentcpm` | 适用于 O5 v4 语音服务，自动附加 `mode=audio`。默认由服务端选择模型，名称用于显示。只有网关支持 `checkpoint_profile_id` 时才勾选「用模型 ID 选择 O5 网关配置」。 |
 | MiniCPM-o 4.5 · DGX Spark（AgentCPM O5） | `ws://127.0.0.1:8045/agentcpm` | O5 v4 语音入口。每秒一帧 16 kHz 单声道 Float32，返回 24 kHz 语音和模型字幕。仅连接本机隧道。 |
 | [MiniCPM-o · OpenBMB Realtime](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs-app/content/docs/en/realtime-api/overview.md) | `wss://host/v1/realtime?mode=audio` | `session.init` / `input.append`。16 kHz 浮点音频输入，24 kHz 输出。仅勾选共享图表才会切到 `mode=video`。 |
 | [MiniCPM-o · 原生 Demo](https://github.com/OpenBMB/MiniCPM-o-Demo/blob/main/docs/en/api/duplex.md) | `wss://host/ws/duplex` | `prepare` / `audio_chunk`。每次自动生成会话 ID。原生 Demo 和 OpenBMB Realtime 由服务端决定实际模型，设置中的名称用于本地识别。 |
@@ -84,7 +85,8 @@ cd standard
 - OpenBMB Realtime、原生 Demo 和 vLLM-Omni 按受限复述模式工作。工作台仅提取模型以「你问的是，…」完整复述的问题。模型未按约定复述时请改用文字，或在浏览器支持时单独勾选「浏览器同步听写」。语音识别和模型复述都可能出错，请核对预览。
 - 如需听到核验后的数字，可在原生双工会话开始前勾选「通过浏览器朗读讲解」，此时浏览器朗读本地结果，替代模型复述的声音。浏览器听写和朗读可能使用在线服务。开启协作分析模型时，识别的问题也会走上面的分析模型接口。
 - 连续对话会持续向所选语音服务发送声音。可在 OpenBMB Realtime 和原生 Demo 会话开始前选择共享当前图表。只发当前应用中可见的柱状图或折线图及标题，可能包含数值、分组和选区。无摄像头、桌面或其他应用采集。图表共享、同步听写均需逐次勾选。
-- 密钥默认仅留在进程内，服务重启后需要重填。主动勾选记住密钥时会明文保存到工作区 `duplex.json`（权限 `0600`）。也可在启动前设置 `DATAAGENT_DUPLEX_URL`、`DATAAGENT_DUPLEX_MODEL`、`DATAAGENT_DUPLEX_PROTOCOL`（`openai`、`agentcpm-o5`、`minicpm`、`minicpm-legacy` 或 `vllm`）和可选的 `DATAAGENT_DUPLEX_KEY`。OpenAI 可额外设置 `DATAAGENT_DUPLEX_VOICE`、`DATAAGENT_DUPLEX_TRANSCRIPTION`。
+- 密钥默认仅留在进程内，服务重启后需要重填。主动勾选记住密钥时会明文保存到工作区 `duplex.json`（权限 `0600`）。
+- 也可在启动前设置 `DATAAGENT_DUPLEX_URL`、`DATAAGENT_DUPLEX_MODEL`、`DATAAGENT_DUPLEX_PROTOCOL`（`openai`、`agentcpm-o5`、`o5-realtime`、`minicpm`、`minicpm-legacy` 或 `vllm`）和可选的 `DATAAGENT_DUPLEX_KEY`。OpenAI 可额外设置 `DATAAGENT_DUPLEX_VOICE`、`DATAAGENT_DUPLEX_TRANSCRIPTION`、`DATAAGENT_DUPLEX_REASONING_EFFORT`。自定义 O5 可设置 `DATAAGENT_DUPLEX_USE_MODEL_PROFILE=1`。
 
 ### 实时预览与追踪记录
 
@@ -99,19 +101,27 @@ cd standard
 
 ### 在设置页配置模型
 
-1. 打开左下角「设置 → 模型 API」。手机从底栏进入。填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 API Key。免密服务可留空。支持 HTTPS，以及本机 `127.0.0.1`、`localhost` 和 `[::1]` 上的 HTTP。容器内的本机指容器自身。
-2. 按服务商给出的路径填写，例如 `https://api.example.com/v1`。粘贴以 `/chat/completions` 结尾的完整地址也可以。使用裸域名时不会自动添加 `/v1`。密钥请填入独立的输入框。
-3. 「测试连接」通过 AgentCPM 的 `cpmrt` 发送一条固定消息，不使用当前数据，也不保存更改。测试和模型问数均可能产生费用。点「保存配置」后立即生效。
-4. 返回工作台，勾选「使用模型」再发出问题。系统会发送本次问题、字段名、类型和计划格式。原始数据行和分析历史留在本地。核对模型建议的字段、条件与口径后再运行分析。
-5. 打开「设置 → 能力与版本」可查看组件和插件。原 `#platform` 链接仍可用。
+打开左下角「设置 → 模型 API」（`#settings`）。手机从底栏进入。文字问数和 SkyLive 文字协作共用以下配置。
 
-![模型设置](../docs/dataagent-盘点材料/standard/model-settings.png)
+| 字段 | 填法 |
+| --- | --- |
+| Base URL | OpenAI 可点「填入 OpenAI 地址」使用 `https://api.openai.com/v1`。兼容服务按供应商给出的路径填写，核对下方「实际连接」。 |
+| API Key | 只填密钥，无需 `Bearer` 前缀。免密网关可留空。 |
+| Model | 填写此密钥可访问的模型 ID。 |
+| Thinking Effort | 建议先选「模型默认」，请求省略推理参数。明确选择 `none` 会发送该值。支持的档位取决于模型，若服务拒绝该参数，请切回默认。 |
+
+1. 默认使用 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)，也能粘贴以 `/chat/completions` 结尾的完整地址。使用 [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) 时填写完整地址，如 `https://api.openai.com/v1/responses`。两种接口分别使用 `reasoning_effort` 和 `reasoning.effort`。仅 OpenAI 官方裸域名自动补 `/v1`。支持 HTTPS，以及本机 `127.0.0.1`、`localhost` 和 `[::1]` 上的 HTTP。容器内的本机指容器自身。
+2. 点「测试连接」验证问数通道，点「测试协作」验证 SkyLive 文字通道。测试只发送固定消息，不发送当前数据，也不保存更改。测试和模型问数均可能产生费用。点「保存配置」后新请求立即使用该配置。
+3. 返回工作台，勾选「使用模型」再发出问题。系统会发送本次问题、字段名、类型和计划格式。原始数据行和分析历史留在本地。核对模型建议的字段、条件与口径后再运行分析。
+4. 打开「设置 → 能力与版本」可查看组件和插件。原 `#platform` 链接仍可用。
+
+![OpenAI 兼容接口与推理强度设置](../docs/dataagent-盘点材料/standard/openai-settings.png)
 
 **密钥保存与清除**
 
 - 地址和模型名称保存在工作区。默认只在本次服务运行期间保留密钥，刷新浏览器可继续使用。重启后需补充密钥。勾选「在此工作区记住密钥」会将密钥以明文写入工作区的 `model.json`，文件权限为 `0600`。请保护该目录及备份。
 - 已设置的密钥不回传给浏览器。地址不变时，密钥输入框留空可沿用原密钥。更改地址需重新输入密钥。可勾选「不使用密钥」切换为免密，或在「清除配置」中二次确认后移除工作区配置。
-- 仍可使用启动环境变量 `DATAAGENT_MODEL_URL`、`DATAAGENT_MODEL` 和可选的 `DATAAGENT_MODEL_KEY`。工作区配置优先，清除后恢复启动配置。沿用环境密钥时只保存引用，地址变更后需要重新配置。
+- 仍可使用启动环境变量 `DATAAGENT_MODEL_URL`、`DATAAGENT_MODEL` 和可选的 `DATAAGENT_MODEL_KEY`、`DATAAGENT_MODEL_REASONING_EFFORT`。工作区配置优先，清除后恢复启动配置。沿用环境密钥时只保存引用，地址变更后需要重新配置。
 
 ## 3. 在其他应用复用
 
@@ -175,6 +185,14 @@ docker run --rm --platform linux/amd64 --read-only --tmpfs /tmp \
 ```
 
 浏览器打开 `http://127.0.0.1:8765/` 并输入令牌。镜像使用 UID 10001，挂载目录需允许该用户写入。应用是单用户工作区，应只绑定本机回环地址。关闭服务不会清理已保存的快照。
+
+若重复构建时 `COPY` 后的文件未通过清单校验，先确认 Linux 归档的 SHA-256，再从该归档直接构建，保留镜像内的完整性检查。
+
+```sh
+shasum -a 256 -c dataagent-standard-0.1.0-x86_64-unknown-linux-musl.mint.tar.zst.sha256
+zstd -dc dataagent-standard-0.1.0-x86_64-unknown-linux-musl.mint.tar.zst |
+  docker build --no-cache --platform linux/amd64 --network none -t dataagent-standard:local -
+```
 
 ## 5. 验证与边界
 

@@ -70,7 +70,7 @@ export class Duplex {
     }
     socket.onclose = () => this.fail('语音连接已关闭，可重新连接或改用文字。')
     socket.onerror = () => this.fail('无法建立实时连接，请重新打开本机工作区。')
-    const timeout = this.config.protocol === 'agentcpm-o5' ? 162000 : 32000
+    const timeout = ['agentcpm-o5', 'o5-realtime'].includes(this.config.protocol) ? 162000 : 32000
     this.timeout = setTimeout(() => this.fail('连接超时，请检查服务地址与协议。'), timeout)
   }
 

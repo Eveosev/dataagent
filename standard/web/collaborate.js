@@ -364,9 +364,10 @@ export class Collaborator {
     const pop = this.find('.da-co-permission')
     pop.querySelector('.sky-pop-title').textContent = duplex ? '开启连续对话？' : '开启语音输入？'
     const provider = this.platform.duplex
+    const host = provider.host && provider.protocol !== 'agentcpm-o5' ? '（' + provider.host + '）' : ''
     pop.querySelector('p').textContent =
       (duplex
-        ? '麦克风会持续向 ' + provider.model + ' 发送声音。可随时插话，采用后才保存。'
+        ? '麦克风会持续向 ' + provider.model + host + ' 发送声音。可随时插话，采用后才保存。'
         : '浏览器可能使用在线语音服务。听写后先核对文字，再由你发送。') +
       (this.remote?.checked ? '已启用协作模型，问题也会发送至该模型。' : '')
     const chart = pop.querySelector('[name=video]')
@@ -381,10 +382,10 @@ export class Collaborator {
       !duplex || !!provider.local_dictation || provider.protocol === 'openai' || !this.voice.canListen
     if (duplex && provider.share_summary) pop.querySelector('p').textContent += '允许回传已核验的结果摘要。'
     if (duplex && provider.protocol !== 'openai') {
-      pop.querySelector('p').textContent +=
-        provider.protocol === 'agentcpm-o5'
-          ? '每通最长 10 分钟。听写的问题自动试算，未启用听写时需先核对模型复述。'
-          : '默认只识别模型按约定复述的问题。'
+      pop.querySelector('p').textContent += ['agentcpm-o5', 'o5-realtime'].includes(provider.protocol)
+        ? (provider.protocol === 'agentcpm-o5' ? '每通最长 10 分钟。' : '') +
+          '听写的问题自动试算，未启用听写时需先核对模型复述。'
+        : '默认只识别模型按约定复述的问题。'
       if (this.read.checked)
         pop.querySelector('p').textContent += '将通过浏览器朗读核验结果，可能使用在线语音服务。'
     }

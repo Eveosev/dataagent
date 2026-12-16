@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from .analysis import Plan, periods
-from .model_settings import Connection
+from .model_settings import EFFORT_ERROR, Connection, parameter_error
 from .plugins import host_path
 
 
@@ -311,7 +311,15 @@ def model_plan(question, source, connection=None):
 
 
 def complete(connection: Connection, prompt: str) -> str:
-    """Use the same one-turn AgentCPM provider for connection probes and actual plans."""
+    """Use the same OpenAI options for a connection probe and a real plan."""
+    effort = connection.reasoning_effort
+    extended = effort in ("minimal", "xhigh", "max")
+    if connection.uses_responses or (extended and not connection.api_key):
+        # cpmrt uses Chat Completions and disallows extra_body with auth_mode=none.
+        # Select the bounded client before making a request, never after a failure.
+        from .chat_transport import chat
+
+        return chat(connection, [{"role": "user", "content": prompt}])
     runtime = host_path().with_name("cpmrt")
     with tempfile.TemporaryDirectory(prefix="dataagent-plan-") as temp:
         workspace = Path(temp).resolve()
@@ -326,8 +334,12 @@ def complete(connection: Connection, prompt: str) -> str:
             "auth_mode": "api-key" if key else "none",
             "api_key_env": "DATAAGENT_MODEL_KEY" if key else "",
             "max_retries": 0,
-            "first_byte_timeout_ms": 20000,
+            "first_byte_timeout_ms": 60000 if connection.reasoning_effort else 20000,
         }
+        if extended:
+            config["extra_body.reasoning_effort"] = effort
+        elif effort:
+            config.update(reasoning_effort=effort, reasoning_efforts=[effort])
         (home / ".mint/config.toml").write_text(
             "[model]\n"
             + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in config.items())
@@ -358,7 +370,7 @@ def complete(connection: Connection, prompt: str) -> str:
                 cwd=workspace,
                 env=env,
                 capture_output=True,
-                timeout=35,
+                timeout=90 if connection.reasoning_effort else 35,
                 check=True,
             )
         except subprocess.TimeoutExpired as exc:
@@ -370,8 +382,12 @@ def complete(connection: Connection, prompt: str) -> str:
                 raise Clarify("模型服务拒绝访问，请检查 API Key 和模型权限") from exc
             if "HTTP 404" in detail:
                 raise Clarify("未找到模型接口，请检查 API 地址与模型名称") from exc
-            if "HTTP 429" in detail:
+            if "HTTP 429" in detail or "限流 429" in detail:
                 raise Clarify("模型服务限流或额度不足，请稍后重试") from exc
+            if connection.reasoning_effort and "reasoning_effort" in detail:
+                raise Clarify(EFFORT_ERROR) from None
+            if "HTTP 400" in detail or "HTTP 422" in detail:
+                raise Clarify(parameter_error(effort)) from None
             raise Clarify("无法调用模型，请检查 API 地址、模型名称、密钥及网络") from exc
         except (OSError, ValueError) as exc:
             raise Clarify("模型运行时不可用，请检查本地 AgentCPM 环境") from exc

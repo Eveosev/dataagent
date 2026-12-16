@@ -7,21 +7,28 @@ import secrets
 import tempfile
 from pathlib import Path
 from threading import RLock
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 
 from .analysis import Input
 
+ReasoningEffort = Literal["", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
+EFFORT_ERROR = "模型未接受推理强度（Thinking Effort）。请选择「模型默认」或该模型支持的档位。"
 
-class Connection(Input):
+
+def parameter_error(effort):
+    # A provider or the runtime may omit the name of the rejected parameter.
+    hint = "可先将推理强度切回「模型默认」再测试。" if effort else ""
+    return "模型服务未接受请求参数，请核对接口与模型 ID。" + hint
+
+
+class ModelAddress(Input):
     base_url: str = Field(min_length=1, max_length=2048)
-    model: str = Field(min_length=1, max_length=256)
-    api_key: str = Field(default="", max_length=8192, repr=False, exclude=True)
 
-    @field_validator("base_url")
-    @classmethod
-    def normalize(cls, value):
+    @staticmethod
+    def validate_http(value):
         message = "请使用 HTTPS 或本机 HTTP 地址，地址中不能包含账号、密钥、参数或片段"
         if any(c.isspace() or not c.isprintable() or c in "\\?#@" for c in value):
             raise ValueError(message)
@@ -41,8 +48,32 @@ class Connection(Input):
             )
         ):
             raise ValueError(message)
+        return url
+
+    @field_validator("base_url")
+    @classmethod
+    def normalize(cls, value):
+        url = cls.validate_http(value)
+        if url.path.rstrip("/").endswith("/realtime"):
+            raise ValueError("实时语音地址请填在「实时语音」，这里需要文本模型的 Base URL。")
+        if not url.path.strip("/") and url.hostname == "api.openai.com":
+            return value.rstrip("/") + "/v1"
         # cpmrt appends this route itself, including when the user pasted the full URL.
         return value.rstrip("/").removesuffix("/chat/completions").rstrip("/")
+
+    @property
+    def uses_responses(self):
+        return urlsplit(self.base_url).path.endswith("/responses")
+
+    def endpoint(self):
+        return self.base_url if self.uses_responses else self.base_url + "/chat/completions"
+
+
+class Connection(ModelAddress):
+    model: str = Field(min_length=1, max_length=256)
+    api_key: str = Field(default="", max_length=8192, repr=False, exclude=True)
+    # Empty omits the provider option. "none" explicitly requests no reasoning.
+    reasoning_effort: ReasoningEffort = ""
 
     @field_validator("model")
     @classmethod
@@ -62,7 +93,12 @@ class Connection(Input):
     def environment(cls):
         url, model = os.getenv("DATAAGENT_MODEL_URL"), os.getenv("DATAAGENT_MODEL")
         if url and model:
-            return cls(base_url=url, model=model, api_key=os.getenv("DATAAGENT_MODEL_KEY", ""))
+            return cls(
+                base_url=url,
+                model=model,
+                api_key=os.getenv("DATAAGENT_MODEL_KEY", ""),
+                reasoning_effort=os.getenv("DATAAGENT_MODEL_REASONING_EFFORT", ""),
+            )
         return None
 
 
@@ -126,6 +162,7 @@ class ModelSettings:
                 "env_key": self.env_key,
                 "base_url": c.base_url if c else "",
                 "model": c.model if c else "",
+                "reasoning_effort": c.reasoning_effort if c else "",
                 "has_key": bool(c and c.api_key),
                 "remember": self.remember,
                 "ready": bool(c and not self.needs_key),

@@ -55,6 +55,66 @@ def test_duplex_setup_preserves_chat_and_mic_privacy(app):
         expect(p.locator(".da-duplex-panel .da-tag")).to_have_text("未配置")
 
 
+def test_realtime_switch_from_dgx_preserves_credentials_boundary(app):
+    from test_voice_o5 import PROFILE
+
+    p = app
+    assert p.request.post(urljoin(p.url, "/api/settings/duplex"), data=PROFILE).ok
+    p.add_init_script(SYNTHETIC)
+    p.reload()
+    nav(p, "设置")
+    button(p, "实时语音").click()
+    f = p.locator("#duplex-settings")
+    protocol = f.locator("[name=protocol]")
+    key = f.locator("[name=api_key]")
+    effort = f.locator("[name=reasoning_effort]")
+    url = f.locator("[name=base_url]")
+    model = f.locator("[name=model]")
+    with gateway("openai") as (cfg, events):
+        expect(protocol).to_have_value("agentcpm-o5")
+        expect(effort).to_be_hidden()
+        protocol.select_option("openai")
+        expect(url).to_have_value("")
+        expect(effort).to_be_visible(timeout=1800)
+        expect(effort.locator("option[value=none],option[value=max]")).to_have_count(0)
+        url.fill(cfg["base_url"] + "/v1/realtime?model=voice-test")
+        expect(model).to_have_value("voice-test")
+        expect(url).to_have_value(cfg["base_url"] + "/v1/realtime")
+        effort.select_option("low")
+        key.fill(KEY)
+        expect(f.locator(".da-endpoint")).to_contain_text(
+            cfg["base_url"] + "/v1/realtime?model=voice-test"
+        )
+        assert not events
+        button(f, "测试连接").click()
+        expect(f.locator(".da-connection-result")).to_contain_text("握手成功")
+        assert (
+            p.request.get(urljoin(p.url, "/api/settings/duplex")).json()["protocol"]
+            == "agentcpm-o5"
+        )
+        assert p.evaluate("simMic.captures") == 0 and len(events) == 1
+        assert events[0]["session"]["reasoning"] == {"effort": "low"}
+        button(f, "保存配置").click()
+        expect(f.locator(".da-connection-result")).to_contain_text("已保存")
+        p.reload()
+        expect(effort).to_have_value("low")
+        expect(key).to_have_value("")
+        assert KEY not in p.content()
+        shot(p, "openai-realtime-settings")
+        key.fill("newly-typed-test-key")
+        f.locator("summary").click()
+        f.locator("[name=share_summary]").check()
+        protocol.select_option("o5-realtime")
+        expect(key).to_have_value("")
+        expect(effort).to_be_hidden()
+        expect(f.locator("[name=share_summary]")).not_to_be_checked()
+        expect(f.locator("[name=use_model_profile]")).to_be_visible()
+        protocol.select_option("agentcpm-o5")
+        expect(url).to_have_value(PROFILE["base_url"])
+        expect(key).to_be_hidden()
+        assert len(events) == 1
+
+
 SYNTHETIC = """(() => {
   const mic=window.simMic={captures:0,starts:0,stops:0}
   const play=AudioBufferSourceNode.prototype.start, stop=AudioBufferSourceNode.prototype.stop

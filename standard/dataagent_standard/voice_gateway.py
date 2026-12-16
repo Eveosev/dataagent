@@ -13,6 +13,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketExce
 
 from . import voice_o5
 from .duplex_settings import DuplexConnection, VoiceError
+from .model_settings import EFFORT_ERROR
 
 TOOL = {
     "type": "function",
@@ -102,6 +103,8 @@ def openai_session(config):
         "instructions": _INSTRUCTIONS,
         "audio": {"input": incoming, "output": outgoing},
     }
+    if config.reasoning_effort:
+        session["reasoning"] = {"effort": config.reasoning_effort}
     if config.transcription:
         incoming["transcription"] = {"model": config.transcription, "language": "zh"}
     else:
@@ -115,8 +118,8 @@ class Gateway:
     def __init__(self, socket, config, video=False):
         self.socket, self.config, self.video = socket, config, video
         self.protocol = config.protocol
-        self.o5 = voice_o5.O5Units() if self.protocol == "agentcpm-o5" else None
-        self.native = self.protocol in ("minicpm", "minicpm-legacy", "agentcpm-o5")
+        self.o5 = voice_o5.O5Units() if config.is_o5 else None
+        self.native = config.is_o5 or self.protocol in ("minicpm", "minicpm-legacy")
         self.input_rate = 24000 if self.protocol == "openai" else 16000
         self.output_rate = 24000
         self.chunk_ms = 1000 if self.native else 20
@@ -145,6 +148,18 @@ class Gateway:
             raise VoiceError("实时服务返回的事件格式错误。")
         if event["type"] == "error":
             detail = event.get("error")
+            if (
+                self.config.reasoning_effort
+                and isinstance(detail, dict)
+                and detail.get("param")
+                in (
+                    "session.reasoning",
+                    "session.reasoning.effort",
+                    "reasoning",
+                    "reasoning.effort",
+                )
+            ):
+                raise VoiceError(EFFORT_ERROR)
             code = detail.get("code") if isinstance(detail, dict) else event.get("code")
             if code in ("response_cancel_not_active", "response_already_done"):
                 return {"type": "cancel.skipped"}
@@ -152,7 +167,7 @@ class Gateway:
         if closing and event["type"] == "session.closed":
             return event
         if event["type"] in ("timeout", "session.closed", "stopped"):
-            if self.o5:
+            if self.protocol == "agentcpm-o5":
                 raise VoiceError("DGX Spark 通话已结束，单次最长 10 分钟。可重新开启连续对话。")
             raise VoiceError("实时会话已结束，可重新开启连续对话。")
         return event
@@ -162,6 +177,12 @@ class Gateway:
             event = await self.receive()
             if event["type"] == kind:
                 return event
+            if (
+                self.protocol == "o5-realtime"
+                and kind == "session.created"
+                and event["type"] == "session.queue_done"
+            ):
+                continue  # Queue completion may arrive after the optional prelude timeout.
             if event["type"] not in (
                 "session.queued",
                 "queued",
@@ -178,6 +199,14 @@ class Gateway:
             await self.send("session.update", session=openai_session(self.config))
             event = await self.expect("session.updated")
             settings = event.get("session") or {}
+            if not isinstance(settings, dict):
+                raise VoiceError("实时服务返回的会话配置格式错误。")
+            effort = self.config.reasoning_effort
+            reasoning = settings.get("reasoning") or {}
+            if effort and (
+                not isinstance(reasoning, dict) or reasoning.get("effort", effort) != effort
+            ):
+                raise VoiceError(EFFORT_ERROR)
             if settings.get("type", "realtime") != "realtime":
                 raise VoiceError("当前服务仅支持转写，请选择实时语音模型。")
             if (
@@ -193,22 +222,29 @@ class Gateway:
                 )
             self.verify_pcm(settings)
         elif self.protocol == "minicpm" or self.o5:
-            async with asyncio.timeout(10 if self.o5 else 20):
-                await self.expect("session.queue_done")
+            if self.protocol == "o5-realtime":
+                # Some O5 gateways wait for session.init; others send queue state first.
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(3):
+                        await self.expect("session.queue_done")
+            else:
+                async with asyncio.timeout(10 if self.o5 else 20):
+                    await self.expect("session.queue_done")
             payload = {"system_prompt": _NATIVE}
             if self.o5:
-                payload = {
-                    "protocol_version": "4",
-                    "mode": "full_duplex",
-                    "generate_audio": True,
-                    "system_prompt": voice_o5.ACKNOWLEDGE if dictation else voice_o5.PROMPT,
-                }
+                payload = voice_o5.init_payload(self.config, dictation)
             await self.send("session.init", payload=payload)
             async with asyncio.timeout(130 if self.o5 else 20):
                 event = await self.expect("session.created")
             self.session_id = event.get("session_id")
-            if event.get("mode") != "full_duplex":
-                raise VoiceError("当前 MiniCPM-o 服务没有启用 full_duplex，无法开始连续对话。")
+            default_mode = "full_duplex" if self.protocol == "o5-realtime" else None
+            if event.get("mode", default_mode) != "full_duplex":
+                raise VoiceError("当前服务没有启用 full_duplex，无法开始连续对话。")
+            if (
+                self.config.use_model_profile
+                and event.get("checkpoint_profile_id", self.config.model) != self.config.model
+            ):
+                raise VoiceError("O5 网关返回的模型配置 ID 与所选模型不一致。")
         elif self.protocol == "minicpm-legacy":
             await self.expect("queue_done")
             await self.send(
@@ -334,9 +370,9 @@ class Gateway:
 @asynccontextmanager
 async def open_gateway(config: DuplexConnection, *, video=False, dictation=False):
     headers = {"Authorization": "Bearer " + config.api_key} if config.api_key else {}
-    o5 = config.protocol == "agentcpm-o5"
+    dgx = config.protocol == "agentcpm-o5"
     try:
-        if o5:
+        if dgx:
             await asyncio.to_thread(voice_o5.check_health, config)
         async with DirectConnection(
             config.endpoint(video=video),
@@ -345,11 +381,11 @@ async def open_gateway(config: DuplexConnection, *, video=False, dictation=False
             compression=None,
             open_timeout=8,
             close_timeout=1,
-            max_size=4_194_304 if o5 else 1_048_576,
+            max_size=4_194_304 if config.is_o5 else 1_048_576,
             max_queue=16,
         ) as socket:
             provider = Gateway(socket, config, video)
-            async with asyncio.timeout(145 if o5 else 20):
+            async with asyncio.timeout(145 if config.is_o5 else 20):
                 await provider.handshake(dictation=dictation)
             try:
                 yield provider
@@ -359,12 +395,12 @@ async def open_gateway(config: DuplexConnection, *, video=False, dictation=False
     except VoiceError:
         raise
     except InvalidStatus as exc:
-        if o5 and exc.response.status_code in (409, 429, 503):
+        if dgx and exc.response.status_code in (409, 429, 503):
             raise VoiceError("DGX Spark 已被占用，请结束已有通话后再试。") from None
         raise failure(exc.response.status_code) from None
     except TimeoutError:
         raise VoiceError("实时连接超时，请检查网络、排队状态和服务地址。") from None
     except (WebSocketException, OSError, ValueError, TypeError, AttributeError):
-        if o5:
+        if dgx:
             raise VoiceError("DGX Spark 连接中断，请检查 SSH 隧道和 /agentcpm 服务。") from None
         raise VoiceError("实时连接已断开，请检查服务地址、协议、证书及网络。") from None

@@ -1,4 +1,4 @@
-"""Bounded, text-only OpenAI Chat Completions transport for live analysis."""
+"""Bounded, text-only OpenAI Chat Completions and Responses transport."""
 
 import json
 import re
@@ -9,7 +9,7 @@ from threading import Event, Thread
 from time import monotonic
 from urllib.parse import urlsplit
 
-from .model_settings import Connection
+from .model_settings import EFFORT_ERROR, Connection, parameter_error
 from .planner import Clarify
 
 TIMEOUT = 35
@@ -36,7 +36,7 @@ def _watch(sock, done, cancel, deadline):
             return
 
 
-def _stream_rejected(response):
+def _stream_rejected(response, effort):
     detail = response.read(8193)
     if len(detail) > 8192:
         return False
@@ -48,6 +48,8 @@ def _stream_rejected(response):
     if isinstance(error, dict):
         error = error.get("error", error)
     if isinstance(error, dict):
+        if effort and error.get("param") in ("reasoning_effort", "reasoning.effort", "reasoning"):
+            raise Clarify(EFFORT_ERROR)
         if error.get("param") == "stream" and error.get("code") in (
             "unsupported_parameter",
             "unsupported_value",
@@ -56,6 +58,8 @@ def _stream_rejected(response):
         error = error.get("message") or error.get("detail")
     if not isinstance(error, str):
         return False
+    if effort and re.search(r"reasoning[._]effort", error, re.IGNORECASE):
+        raise Clarify(EFFORT_ERROR)
     message = re.sub(r"""['"`]""", "", error.lower())
     return (
         re.search(
@@ -113,10 +117,59 @@ def _sse_events(response):
             return
 
 
-def _read(response):
+def _response_message(result):
+    """Only one completed assistant message is usable as a plan or a live action."""
+    if not isinstance(result, dict) or result.get("status") != "completed" or result.get("error"):
+        raise Clarify(_INVALID)
+    output = result.get("output")
+    if not isinstance(output, list) or any(not isinstance(i, dict) for i in output):
+        raise Clarify(_INVALID)
+    messages = [item for item in output if item.get("type") != "reasoning"]
+    if len(messages) != 1:
+        raise Clarify(_INVALID)
+    message = messages[0]
+    content = message.get("content")
+    if (
+        message.get("type") != "message"
+        or message.get("role") != "assistant"
+        or message.get("status", "completed") != "completed"
+        or not isinstance(content, list)
+    ):
+        raise Clarify(_INVALID)
+    parts = []
+    for part in content:
+        if (
+            not isinstance(part, dict)
+            or part.get("type") != "output_text"
+            or not isinstance(part.get("text"), str)
+        ):
+            raise Clarify(_INVALID)
+        parts.append(part["text"])
+    return "".join(parts)
+
+
+def _response_stream(response):
+    # Ignore reasoning and partial deltas, and never run an uncompleted proposal.
+    for raw in _sse_events(response):
+        event = json.loads(raw)
+        if not isinstance(event, dict) or event.get("type") in (
+            "error",
+            "response.failed",
+            "response.incomplete",
+        ):
+            raise Clarify(_INVALID)
+        if event.get("type") == "response.completed":
+            return _response_message(event.get("response"))
+    raise Clarify(_INVALID)
+
+
+def _read(response, *, responses=False):
     if response.length is not None and response.length > MAX_RESPONSE_BYTES:
         raise Clarify(_INVALID)
-    if response.headers.get_content_type() == "text/event-stream":
+    event_stream = response.headers.get_content_type() == "text/event-stream"
+    if event_stream and responses:
+        text = _response_stream(response)
+    elif event_stream:
         parts = []
         stopped = False
         for raw in _sse_events(response):
@@ -135,7 +188,10 @@ def _read(response):
         raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES or response.length:
             raise Clarify(_INVALID)
-        text, _ = _content(raw, "message")
+        if responses:
+            text = _response_message(json.loads(raw))
+        else:
+            text, _ = _content(raw, "message")
     if not text.strip() or len(text) > _MAX_TEXT:
         raise Clarify(_INVALID)
     text.encode("utf-8")  # Reject unpaired JSON surrogates before returning to the UI.
@@ -143,12 +199,21 @@ def _read(response):
 
 
 def _request(connection, messages, stream, cancel, deadline):
-    url = urlsplit(connection.base_url)
+    url = urlsplit(connection.endpoint())
     headers = {"Content-Type": "application/json"}
     if connection.api_key:
         headers["Authorization"] = f"Bearer {connection.api_key}"
+    payload = {"model": connection.model, "stream": stream}
+    if connection.uses_responses:
+        payload.update(input=messages, store=False)
+        if connection.reasoning_effort:
+            payload["reasoning"] = {"effort": connection.reasoning_effort}
+    else:
+        payload["messages"] = messages
+        if connection.reasoning_effort:
+            payload["reasoning_effort"] = connection.reasoning_effort
     body = json.dumps(
-        {"model": connection.model, "messages": messages, "stream": stream},
+        payload,
         ensure_ascii=False,
         allow_nan=False,
     ).encode()
@@ -161,12 +226,14 @@ def _request(connection, messages, stream, cancel, deadline):
         conn.connect()
         _check(cancel, deadline)
         Thread(target=_watch, args=(conn.sock, done, cancel, deadline), daemon=True).start()
-        conn.request("POST", url.path + "/chat/completions", body=body, headers=headers)
+        conn.request("POST", url.path, body=body, headers=headers)
         with conn.getresponse() as response:
             if response.status == 200:
-                return _read(response)
-            if stream and response.status in (400, 422) and _stream_rejected(response):
-                return None
+                return _read(response, responses=connection.uses_responses)
+            if response.status in (400, 422):
+                if _stream_rejected(response, connection.reasoning_effort) and stream:
+                    return None
+                raise Clarify(parameter_error(connection.reasoning_effort))
             if response.status in (401, 403):
                 raise Clarify("模型服务拒绝访问，请检查 API Key 和模型权限")
             if response.status == 404:
@@ -187,7 +254,7 @@ def chat(
     stream: bool = True,
 ) -> str:
     """Return only completed assistant text. The caller validates its meaning."""
-    deadline = monotonic() + TIMEOUT
+    deadline = monotonic() + (90 if connection.reasoning_effort else TIMEOUT)
     try:
         _check(cancel, deadline)
         answer = _request(connection, messages, stream, cancel, deadline)

@@ -1,4 +1,4 @@
-"""DGX Spark's audio-only AgentCPM O5 v4 adapter. No model key or tool catalogue."""
+"""Audio-only AgentCPM O5 v4, with an isolated preset for the DGX Spark bridge."""
 
 import json
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
@@ -14,6 +14,22 @@ ACKNOWLEDGE = (
     "你是数据工作台的中文语音助手。每次用户说完，请用一句简短的中文确认收到，例如“好的，我来看看”。"
     "工作台负责计算并显示结果。不要报告任何数字、地名或分析结论，也不要声称已执行操作。"
 )
+
+
+def init_payload(config, dictation):
+    prompt = ACKNOWLEDGE if dictation else PROMPT
+    payload = {"protocol_version": "4", "mode": "full_duplex", "generate_audio": True}
+    if config.protocol == "agentcpm-o5":
+        return dict(payload, system_prompt=prompt)
+    # Match the AgentCPM O5 v4 session.init contract, with no tools or video.
+    payload.update(
+        fc_duplex=True,
+        system={"segments": [{"kind": "text", "text": prompt}], "tools": []},
+        config={"decoding_policy": "constrained_decoding"},
+    )
+    if config.use_model_profile:
+        payload["checkpoint_profile_id"] = config.model
+    return payload
 
 
 def check_health(config):
@@ -78,15 +94,15 @@ class O5Units:
             self.source = None
             if event.get("reason") in ("listen", "turn_eos"):
                 return dict(result, kind="listen", completed=event["reason"] == "turn_eos")
-            raise VoiceError("DGX Spark 返回了未知的语音结束事件。")
+            raise VoiceError("O5 返回了未知的语音结束事件。")
         if kind != "response.spoken.delta":
             return None
         steps = event.get("steps", [])
         if not isinstance(steps, list) or not all(
             isinstance(s, dict) and isinstance(s.get("text", ""), str) for s in steps
         ):
-            raise VoiceError("DGX Spark 语音字幕格式不兼容。")
+            raise VoiceError("O5 语音字幕格式不兼容。")
         result.update(kind="text", text="".join(s.get("text", "") for s in steps))
         if event.get("audio"):
-            result.update(audio=event["audio"], sample_rate_hz=event.get("sample_rate"))
+            result.update(audio=event["audio"], sample_rate_hz=event.get("sample_rate", 24000))
         return result

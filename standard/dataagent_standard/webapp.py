@@ -18,10 +18,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .analysis import Input, Plan
 from .chat_transport import chat_probe
-from .duplex_settings import DuplexDraft
+from .duplex_settings import DuplexConnection, DuplexDraft, DuplexTarget
 from .exports import csv_report, html_report, knowledge_zip
 from .intake import MAX_BYTES, SelectTable
-from .model_settings import ModelDraft
+from .model_settings import ModelAddress, ModelDraft
 from .planner import complete
 from .plugins import ROOT, MintTools
 from .realtime import Sessions, router
@@ -202,6 +202,10 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
     def settings():
         return library().models.state()
 
+    @app.post("/api/settings/model/preview")
+    def preview_model(body: ModelAddress):
+        return {"endpoint": body.endpoint()}
+
     @app.post("/api/settings/model/test")
     def test_connection(body: ModelDraft):
         connection = library().models.resolve(body)
@@ -228,6 +232,10 @@ def create_app(home: Path, token: str, *, demo=True, allowed_host=None):
     @app.get("/api/settings/duplex")
     def duplex_settings():
         return library().duplex.state()
+
+    @app.post("/api/settings/duplex/preview")
+    def preview_duplex(body: DuplexTarget):
+        return {"endpoint": DuplexConnection(**body.model_dump()).endpoint(preview=True)}
 
     @app.post("/api/settings/duplex/test")
     async def probe_duplex(body: DuplexDraft):

@@ -79,6 +79,82 @@ def test_openai_sse_content_only_and_minimal_request(provider):
     assert sent == {"messages": MESSAGES, "model": "fixture", "stream": True}
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_responses_endpoint_only_accepts_completed_text_and_does_not_store(provider, stream):
+    from dataagent_standard.planner import complete
+
+    connection, replies, calls = provider
+    target = Connection(
+        base_url=connection.base_url + "/responses/",
+        api_key=KEY,
+        model="fixture",
+        reasoning_effort="high",
+    )
+    result = {
+        "status": "completed",
+        "output": [
+            {"type": "reasoning", "summary": [{"text": "internal"}]},
+            {
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "完成"}],
+            },
+        ],
+    }
+    if stream:
+        event = json.dumps({"type": "response.completed", "response": result})
+        reply = (
+            200,
+            'data: {"type":"response.output_text.delta","delta":"片段"}\n\n'
+            + "data: "
+            + event
+            + "\n\n",
+            SSE,
+        )
+    else:
+        reply = (200, json.dumps(result))
+    replies.extend([reply, reply, reply])
+    assert chat(target, MESSAGES, stream=stream) == "完成"
+    assert complete(target, "计划") == "完成"
+    assert chat_probe(target.model_copy(update={"reasoning_effort": ""})) == "完成"
+    for path, headers, body in calls:
+        assert path == "/v1/responses" and headers["Authorization"] == "Bearer " + KEY
+        assert (
+            body["store"] is False and body["model"] == "fixture" and "reasoning_effort" not in body
+        )
+        assert "messages" not in body
+    assert calls[0][2]["input"] == MESSAGES and calls[0][2]["stream"] is stream
+    assert calls[1][2]["input"] == [{"role": "user", "content": "计划"}]
+    assert calls[0][2]["reasoning"] == calls[1][2]["reasoning"] == {"effort": "high"}
+    assert "reasoning" not in calls[2][2]
+
+
+def test_responses_rejects_incomplete_tool_and_refusal_output(provider):
+    connection, replies, calls = provider
+    target = Connection(base_url=connection.base_url + "/responses", model="fixture")
+    replies.append(
+        (200, 'data: {"type":"response.output_text.delta","delta":"not final"}\n\n', SSE)
+    )
+    msg = {
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "output_text", "text": "partial"}],
+    }
+    for status, output in (
+        ("incomplete", [msg]),
+        ("completed", [msg, {"type": "function_call"}]),
+        ("completed", [dict(msg, content=[{"type": "refusal", "text": "no"}])]),
+        ("completed", [dict(msg, status="incomplete")]),
+        ("completed", [msg, msg]),
+    ):
+        replies.append((200, json.dumps({"status": status, "output": output})))
+    for _ in range(len(replies)):
+        with pytest.raises(Clarify):
+            chat(target, MESSAGES)
+    assert len(calls) == 6
+
+
 def test_keyless_json_for_streaming_request_nonstreaming_and_probe(provider):
     connection, replies, calls = provider
     keyless = connection.model_copy(update={"api_key": ""})
@@ -89,6 +165,34 @@ def test_keyless_json_for_streaming_request_nonstreaming_and_probe(provider):
     assert all("Authorization" not in headers for _, headers, _ in calls)
     assert calls[1][2]["stream"] is False
     assert calls[2][2]["messages"] == [{"role": "user", "content": "连接测试。请只回复 OK。"}]
+
+
+def test_reasoning_effort_preserved_on_stream_retry_and_unsupported_error_is_explicit(provider):
+    connection, replies, calls = provider
+    connection = connection.model_copy(update={"reasoning_effort": "high"})
+    replies.extend(
+        [(400, '{"error":{"param":"stream","code":"unsupported_parameter"}}'), (200, ANSWER)]
+    )
+    assert chat_probe(connection) == "回答"
+    assert [req["reasoning_effort"] for _, _, req in calls] == ["high", "high"]
+    assert [req["stream"] for _, _, req in calls] == [True, False]
+    replies.append((400, json.dumps({"error": {"param": "reasoning_effort", "message": KEY}})))
+    with pytest.raises(Clarify, match="推理强度") as exc:
+        chat(connection, MESSAGES)
+    assert KEY not in str(exc.value) and len(calls) == 3
+
+
+@pytest.mark.parametrize("effort", ["minimal", "xhigh", "max"])
+def test_keyless_extended_efforts_use_the_configured_openai_endpoint(provider, effort):
+    from dataagent_standard.planner import complete
+
+    connection, replies, calls = provider
+    connection = connection.model_copy(update={"api_key": "", "reasoning_effort": effort})
+    replies.append((200, ANSWER))
+    assert complete(connection, "固定测试") == "回答"
+    ((path, headers, body),) = calls
+    assert path == "/v1/chat/completions" and "Authorization" not in headers
+    assert body["reasoning_effort"] == effort
 
 
 @pytest.mark.parametrize(

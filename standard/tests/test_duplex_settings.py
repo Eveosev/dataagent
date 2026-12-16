@@ -91,3 +91,69 @@ def test_duplex_addresses_and_permissions(tmp_path, monkeypatch):
     assert DuplexSettings(tmp_path).state()["needs_key"]
     with pytest.raises(ValueError):
         DuplexSettings(tmp_path).active()
+
+
+def test_preview_uses_real_routing_without_credentials_or_persistence(tmp_path):
+    with TestClient(create_app(tmp_path, TOKEN), base_url=URL) as c:
+        preview = ENDPOINT + "/preview"
+        assert c.post(preview, json={}).status_code == 401
+        assert c.post("/api/auth", json={"token": TOKEN}).is_success
+        before = c.get(ENDPOINT).json()
+        for protocol, base, target in (
+            ("openai", "https://a.test/tools/v1", "wss://a.test/tools/v1/realtime?model=a%2Fb"),
+            ("openai", "wss://a.test/speech", "wss://a.test/speech?model=a%2Fb"),
+            ("o5-realtime", "https://o5.test/", "wss://o5.test/agentcpm?mode=audio"),
+            ("o5-realtime", "https://o5.test/v2/rt", "wss://o5.test/v2/rt?mode=audio"),
+            ("o5-realtime", "wss://s.test/rt?mode=audio", "wss://s.test/rt?mode=audio"),
+            ("agentcpm-o5", "http://127.0.0.1:8045", "ws://127.0.0.1:8045/agentcpm"),
+            ("minicpm-legacy", "https://a.test", "wss://a.test/ws/duplex/{session_id}"),
+            ("vllm", "https://a.test/v1", "wss://a.test/v1/realtime?duplex=1"),
+        ):
+            req = {"base_url": base, "protocol": protocol, "model": "a/b"}
+            r = c.post(preview, json=req)
+            assert r.is_success, r.text
+            assert r.json() == {"endpoint": target}
+        for body in (dict(req, api_key="hidden"), dict(req, base_url="wss://a.test?key=hidden")):
+            res = c.post(preview, json=body)
+            assert res.status_code == 422 and "hidden" not in res.text
+        assert c.get(ENDPOINT).json() == before
+        assert not (tmp_path / "duplex.json").exists()
+
+
+def test_replacing_model_or_endpoint_never_transfers_the_key_to_another_service(tmp_path):
+    from dataagent_standard.duplex_settings import DuplexConnection, DuplexDraft, DuplexSettings
+
+    store = DuplexSettings(tmp_path)
+    base = "wss://gateway.test/speech"
+    cfg = dict(CONFIG, base_url=base + "?model=test-audio", remember=True)
+    state = store.save(DuplexDraft(**cfg))
+    assert state["base_url"] == base
+    replacement = DuplexDraft(protocol="openai", base_url=base, model="new", reuse_key=True)
+    assert store.resolve(replacement).endpoint() == base + "?model=new"
+    assert store.resolve(replacement).api_key == CONFIG["api_key"]
+    for change in [{"protocol": "o5-realtime"}, {"base_url": "https://new.test"}]:
+        with pytest.raises(ValueError):
+            store.resolve(replacement.model_copy(update=change))
+    custom = {
+        "protocol": "o5-realtime",
+        "base_url": base,
+        "model": "profile-02",
+        "use_model_profile": True,
+    }
+    state = store.save(DuplexDraft(**custom))
+    assert state["use_model_profile"] and not state["has_key"]
+    assert DuplexSettings(tmp_path).active().use_model_profile
+    assert CONFIG["api_key"] not in (tmp_path / "duplex.json").read_text()
+    assert state["host"] == "gateway.test"
+    for change in (
+        {"protocol": "openai"},
+        {"base_url": "http://example.org"},
+        {"base_url": "wss://example.org?model=profile-02"},
+        {"base_url": "wss://example.org/v1/chat/completions"},
+        {"share_summary": True},
+        {"voice": "secret"},
+    ):
+        with pytest.raises(ValueError):
+            DuplexConnection(**dict(custom, **change))
+    with pytest.raises(ValueError):
+        DuplexConnection(**custom).endpoint(video=True)

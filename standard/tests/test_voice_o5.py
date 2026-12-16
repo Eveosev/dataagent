@@ -31,7 +31,7 @@ AUDIO = base64.b64encode(struct.pack("<ff", 0.25, -0.25)).decode()
 
 
 @contextmanager
-def dgx(active=None, **health):
+def dgx(active=None, *, custom=False, profile=False, **health):
     events, errors = [], []
     closed = Event()
 
@@ -51,13 +51,27 @@ def dgx(active=None, **health):
             return e
 
         try:
-            assert ws.request.path == "/agentcpm"
-            assert "Authorization" not in ws.request.headers
+            if custom:
+                assert ws.request.path == "/gateway/agentcpm?mode=audio"
+                assert ws.request.headers["Authorization"] == f"Bearer {test_voice_gateway.KEY}"
+            else:
+                assert ws.request.path == "/agentcpm"
+                assert "Authorization" not in ws.request.headers
             send("session.queue_done")
             init = read()
             assert init["type"] == "session.init"
             payload = init["payload"]
-            prompt = payload.pop("system_prompt")
+            if custom:
+                assert payload.pop("fc_duplex") is True
+                system = payload.pop("system")
+                prompt = system["segments"][0]["text"]
+                assert not system["tools"]
+                assert payload.pop("config") == {"decoding_policy": "constrained_decoding"}
+                assert payload.pop("checkpoint_profile_id", None) == (
+                    "test-profile" if profile else None
+                )
+            else:
+                prompt = payload.pop("system_prompt")
             assert 0 < len(prompt) <= 1200 and "<|" not in prompt
             assert payload == {
                 "protocol_version": "4",
@@ -88,7 +102,16 @@ def dgx(active=None, **health):
         thread.start()
         try:
             host = "ws://127.0.0.1:" + str(server.socket.getsockname()[1])
-            yield dict(PROFILE, base_url=host), events, closed
+            cfg = dict(PROFILE, base_url=host)
+            if custom:
+                cfg = {
+                    "protocol": "o5-realtime",
+                    "base_url": host + "/gateway/agentcpm",
+                    "model": "test-profile",
+                    "api_key": test_voice_gateway.KEY,
+                    "use_model_profile": profile,
+                }
+            yield cfg, events, closed
         finally:
             server.shutdown()
             thread.join(3)
@@ -173,6 +196,25 @@ def next_event(ws):
     while (event := ws.receive_json())["type"] == "caption":
         assert "过期" not in event["text"]
     return event
+
+
+@pytest.mark.parametrize("profile", [False, True])
+def test_custom_o5_uses_selected_endpoint_and_optional_profile(client, profile):
+    def active(read, send):
+        unit(read, send, 0)
+        send("response.spoken.delta", unit_index=0, audio=AUDIO, sample_rate=24000)
+
+    path, _ = session_path(client)
+    with dgx(active, custom=True, profile=profile) as (cfg, events, closed):
+        saved = client.post(ENDPOINT, json=cfg).json()
+        with connect(client, path) as ws:
+            startup(ws, saved)
+            send_second(ws, 0)
+            audio = next_event(ws)
+            assert audio["type"] == "audio" and audio["data"] == AUDIO
+            ws.send_json({"type": "close"})
+            assert closed.wait(3)
+        assert events == ["session.init", "input.append", "session.close"]
 
 
 def test_o5_one_question_across_units_and_no_action_on_unsolicited_caption(client):

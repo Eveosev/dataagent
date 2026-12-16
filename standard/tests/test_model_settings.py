@@ -18,7 +18,12 @@ URL = "http://127.0.0.1:8765"
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch):
-    for name in ("DATAAGENT_MODEL", "DATAAGENT_MODEL_URL", "DATAAGENT_MODEL_KEY"):
+    for name in (
+        "DATAAGENT_MODEL",
+        "DATAAGENT_MODEL_URL",
+        "DATAAGENT_MODEL_KEY",
+        "DATAAGENT_MODEL_REASONING_EFFORT",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -142,15 +147,66 @@ def test_environment_key_is_never_copied_to_disk(tmp_path, monkeypatch):
         assert state["needs_key"] and not state["ready"] and not state["has_key"]
 
 
-def test_probe_redacts_provider_error_and_preserves_settings(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("error", "effort", "hint"),
+    [
+        ("HTTP 401", "", "API Key"),
+        ("HTTP 400：上游错误响应内容已隐藏", "high", "模型默认"),
+        ("HTTP 422：上游错误响应内容已隐藏", "", "请求参数"),
+        ("HTTP 400：reasoning_effort", "low", "Thinking Effort"),
+        ("限流 429：上游错误响应内容已隐藏", "low", "限流"),
+    ],
+)
+def test_probe_redacts_provider_error_and_preserves_settings(
+    tmp_path, monkeypatch, error, effort, hint
+):
     import subprocess
 
     def denied(*args, **kwargs):
-        raise subprocess.CalledProcessError(1, "cpmrt", stderr="HTTP 401 " + KEY)
+        raise subprocess.CalledProcessError(1, "cpmrt", stderr=error + " " + KEY)
 
     with workspace(tmp_path) as client:
         previous = client.post(PATH, json=FORM).json()
         monkeypatch.setattr("dataagent_standard.planner.subprocess.run", denied)
-        result = client.post(PATH + "/test", json={**FORM, "api_key": KEY})
-        assert result.status_code == 422 and "API Key" in result.text and KEY not in result.text
+        result = client.post(
+            PATH + "/test", json={**FORM, "api_key": KEY, "reasoning_effort": effort}
+        )
+        assert result.status_code == 422 and hint in result.text and KEY not in result.text
         assert previous == client.get(PATH).json()
+
+
+def test_openai_effort_is_optional_private_and_persistent(tmp_path):
+    with workspace(tmp_path) as client:
+        assert client.get(PATH).json()["reasoning_effort"] == ""
+        for value in ("", "none", "minimal", "low", "medium", "high", "xhigh", "max"):
+            r = client.post(PATH, json={**FORM, "api_key": KEY, "reasoning_effort": value})
+            assert r.is_success and r.json()["reasoning_effort"] == value
+            assert KEY not in r.text + (tmp_path / "model.json").read_text()
+        saved = client.get(PATH).json()
+        assert client.get("/api/settings/duplex").json()["reasoning_effort"] == ""
+        for bad in ("auto-maybe", "HIGH", True, ["low"]):
+            r = client.post(PATH, json={**FORM, "api_key": KEY, "reasoning_effort": bad})
+            assert r.status_code == 422 and KEY not in r.text
+        assert client.get(PATH).json() == saved
+    with workspace(tmp_path) as client:
+        restored = client.get(PATH).json()
+        assert restored["needs_key"] and restored["reasoning_effort"] == "max"
+        assert client.post(PATH, json=FORM).json()["reasoning_effort"] == ""
+
+
+def test_model_url_preview_uses_provider_path_and_never_saves(tmp_path):
+    with workspace(tmp_path) as client:
+        previous = client.get(PATH).json()
+        for url, expected in (
+            ("https://api.openai.com", "https://api.openai.com/v1/chat/completions"),
+            (FORM["base_url"], "https://example.invalid/v1/chat/completions"),
+            ("https://mock.test/prefix", "https://mock.test/prefix/chat/completions"),
+        ):
+            r = client.post(PATH + "/preview", json={"base_url": url})
+            assert r.is_success and r.json() == {"endpoint": expected}
+        assert client.post(PATH + "/preview", json={**FORM, "api_key": KEY}).status_code == 422
+        for url in ("https://mock.test/v1/realtime", "https://x.test/v1?api_key=" + KEY):
+            r = client.post(PATH + "/preview", json={"base_url": url})
+            assert r.status_code == 422 and KEY not in r.text
+        assert client.get(PATH).json() == previous
+        assert not (tmp_path / "model.json").exists()
