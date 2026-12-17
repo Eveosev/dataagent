@@ -12,28 +12,24 @@ export class Playback {
     return this.sources.size > 0
   }
   get played() {
+    if (!this.rate) return 0
     const now = this.context.currentTime - (this.context.outputLatency || 0)
-    return (
-      Math.max(
-        0,
-        Math.floor(
-          1000 *
-            (this.finished +
-              (this.queue || []).reduce(
-                (sum, { at, duration }) => sum + Math.min(duration, Math.max(0, now - at)),
-                0,
-              )),
-        ),
-      ) || 0
+    // Sum completed samples as integers. Adding fractional seconds per chunk
+    // can lose the final millisecond and leave a fully played answer unfinished.
+    const played = this.queue.reduce(
+      (sum, { at, samples }) => sum + Math.min(samples, Math.max(0, (now - at) * this.rate)),
+      this.finishedSamples,
     )
+    return Math.floor((played * 1000) / this.rate)
   }
   append({ response, seq, format, data }, rate) {
     if (this.id !== response) {
-      this.stop()
+      this.stop(true)
       this.id = response
       this.seq = -1
       this.queue = []
-      this.finished = 0
+      this.rate = rate
+      this.finishedSamples = 0
     }
     if (seq <= this.seq) return
     this.seq = seq
@@ -53,30 +49,44 @@ export class Playback {
     source.buffer = buffer
     source.connect(this.context.destination)
     this.until = at + buffer.duration
-    const entry = { at, duration: buffer.duration }
+    const entry = { at, samples }
     this.queue.push(entry)
     this.sources.add(source)
     source.onended = () => {
       if (!this.sources.delete(source)) return
       source.disconnect()
-      this.finished += entry.duration
+      this.finishedSamples += entry.samples
       this.queue = this.queue.filter((item) => item !== entry)
       this.ack(response, this.played)
       if (!this.playing) this.change()
     }
     source.start(at)
+    if (this.queue.length === 1 && !this.finishedSamples) {
+      // Scheduling a buffer does not prove it has played. Observe the output clock
+      // while the first node is live, with onended as the fallback for short clips.
+      const started = () => {
+        if (!this.sources.has(source)) return
+        if (this.context.state === 'running' && this.played > 0)
+          this.ack(response, this.played, 'started')
+        else this.startCheck = requestAnimationFrame(started)
+      }
+      this.startCheck = requestAnimationFrame(started)
+    }
     this.change()
   }
-  stop() {
+  stop(report = false) {
+    if (this.startCheck) cancelAnimationFrame(this.startCheck)
+    this.startCheck = null
     const ms = this.played
     for (const node of this.sources) {
       node.onended = null
       node.stop()
       node.disconnect()
     }
+    if (report && this.playing) this.ack(this.id, ms, 'stopped')
     this.sources.clear()
     this.queue = []
-    this.finished = this.until = 0
+    this.finishedSamples = this.until = this.rate = 0
     this.id = null
     return ms
   }

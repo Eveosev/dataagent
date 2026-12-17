@@ -94,6 +94,7 @@ class Session:
         self.lock = RLock()
         self.gate = DuplexGate()
         self.voice_token = self.voice_input = None
+        self.voice_connections = 0
         self.active_focus = self.interrupted_plan = None
         self.generation = self.turn_seq = self.revision = self.stream_seq = 0
         self.status = "ready"

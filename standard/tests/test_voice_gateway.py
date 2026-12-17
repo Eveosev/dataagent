@@ -330,6 +330,11 @@ def test_calls_bind_to_turn_and_only_checked_results_return_to_original_invocati
     assert seen["voice_open"]["context"]["model"] is True
     assert seen["accepted"]["parent"] == seen["voice_question"]["event_id"]
     assert seen["voice_result"]["parent"] == seen["guided"]["event_id"]
+    assert seen["voice_result"]["meta"].get("response_id") == "V1"
+    assert (
+        seen["voice_result"]["meta"]["model_session_id"]
+        == seen["voice_open"]["meta"]["model_session_id"]
+    )
     assert "voice_open" in trace.text and "voice_interrupt" in trace.text and "stale" in trace.text
     for private in (
         KEY,

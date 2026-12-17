@@ -39,29 +39,46 @@ def repeated_question(text, *, review=False):
 
 
 @dataclass
-class Output:
+class Playback:
+    """Small receipt target. Never retain audio, text or tool payloads after a turn."""
+
     key: str
     epoch: int
     serial: int
     item: str = ""
+    samples: int = 0
+    ack: int = -1
+    last_event: str | None = None
+    phase: str = ""
+    retired: bool = False
+    complete: bool = False
+    cancelled: bool = False
+
+
+@dataclass
+class Output:
+    key: str
+    epoch: int
+    serial: int
     text: str = ""
     caption: str = ""
-    samples: int = 0
     done: bool = False
     call: dict | None = None
-    ack: int = 0
     chunks: int = 0
     seen: set = field(default_factory=set)
 
 
 class VoiceStream:
-    def __init__(self, session, gateway, peer, *, token, revision, sidecar=False, listener=None):
+    def __init__(
+        self, session, gateway, peer, *, token, revision, connection, sidecar=False, listener=None
+    ):
         self.token, self.revision = token, revision
+        self.connection = connection
         self.session, self.up, self.peer = session, gateway, peer
         self.sidecar = sidecar
         self.listener = listener
         self.epoch = self.serial = self.counter = 0
-        self.retired = None
+        self.playbacks: dict[int, Playback] = {}
         self.output = None
         self.gate = DuplexGate()
         self.responses = set()
@@ -83,21 +100,31 @@ class VoiceStream:
                 raise VoiceError("分析会话已变化，请重新开启连续对话。")
         self.session.ws.duplex.active(self.revision)
 
-    def trace(self, kind, **meta):
+    def trace(self, kind, *, media=None, serial=None, **meta):
         # Only synthetic local identifiers and measurements, never model or microphone data.
         with self.session.lock:
             if self.session.status in ("closed", "adopted"):
                 return
-            if self.output:
-                meta["response_id"] = "V" + str(self.output.serial)
-            self.last_voice = self.session.record(
+            if media:
+                serial = media.serial
+            if serial is not None:
+                meta["response_id"] = f"V{serial}"
+            # A late player callback belongs to the original audio chain. Do not
+            # make it the parent of the next answer if that chain has moved on.
+            origin = media.last_event if media and media.last_event else self.last_voice
+            event = self.session.record(
                 kind,
-                origin=self.last_voice,
+                origin=origin,
                 method=self.up.protocol,
                 media_ms=self.up.sent_ms,
-                voice_epoch=self.epoch,
+                voice_epoch=media.epoch if media else self.epoch,
+                model_session_id=self.connection,
                 **meta,
             )
+            if media:
+                media.last_event = event
+            if origin == self.last_voice:
+                self.last_voice = event
 
     async def emit(self, kind, **values):
         async with asyncio.timeout(3):
@@ -108,15 +135,40 @@ class VoiceStream:
             self.stale_logged = True
             self.trace("stale", decision="stale", reason="已打断、重复或过期的语音事件")
 
-    async def acknowledge(self, played, *, truncate=False, out=None):
-        out = out or self.output
-        if type(played) is not int or played < 0:
+    def playback(self, serial):
+        return self.playbacks.get(serial) if type(serial) is int else None
+
+    def playback_phase(self, media, phase, played):
+        if media.phase == phase or media.phase in ("completed", "stopped"):
+            return
+        media.phase = phase
+        self.trace("playback", media=media, phase=phase, played_ms=played)
+
+    def check_played(self, media):
+        # The model can finish before or after Web Audio drains the last buffer.
+        if media.complete and media.ack >= media.samples * 1000 // self.up.output_rate:
+            self.playback_phase(media, "completed", media.ack)
+
+    async def acknowledge(self, serial, played, phase="progress", *, truncate=False):
+        if type(played) is not int or played < 0 or phase not in ("progress", "started", "stopped"):
             raise VoiceError("播放进度错误。")
-        if not out or not out.samples:
+        out = self.playback(serial)
+        if not out or out.phase in ("completed", "stopped"):
             return
         played = min(played, out.samples * 1000 // self.up.output_rate)
-        if played < out.ack:
+        if phase == "started":
+            self.playback_phase(out, "started", played)
             return
+        if phase == "stopped":
+            played = max(out.ack, played)
+            self.playback_phase(out, "stopped", played)
+        elif played <= out.ack:
+            return
+        else:
+            # Older clients only send progress after AudioBufferSourceNode.onended.
+            self.playback_phase(out, "started", played)
+            out.ack = played
+            self.check_played(out)
         if self.up.protocol == "vllm":
             await self.up.send(
                 "playback.ack",
@@ -129,7 +181,6 @@ class VoiceStream:
             await self.up.send(
                 "conversation.item.truncate", item_id=out.item, content_index=0, audio_end_ms=played
             )
-        out.ack = played
 
     def invalidate_input(self):
         with self.session.lock:
@@ -140,12 +191,20 @@ class VoiceStream:
     async def cut(self, serial, played):
         # The provider VAD may beat the client. Bind the playback offset to the
         # retired item only, even when a new response has already arrived.
-        out = self.retired
-        if not out or out.serial != serial:
+        out = self.playback(serial)
+        if not out or not out.retired:
             return self.stale()
-        self.retired = None
-        self.trace("voice_interrupt", played_ms=played, reason="服务端检测到插话")
-        await self.acknowledge(played, truncate=True, out=out)
+        if out.phase in ("stopped", "completed"):
+            return
+        self.trace(
+            "voice_interrupt",
+            media=out,
+            played_ms=played,
+            reason="服务端检测到插话",
+            delivery_stopped=True,
+            backend_stop="cancelled" if out.cancelled else "unknown",
+        )
+        await self.acknowledge(serial, played, "stopped", truncate=True)
 
     async def interrupt(self, epoch, played, reason, serial=None):
         if (
@@ -158,8 +217,10 @@ class VoiceStream:
         if self.listener:
             self.listener.reset(keep_speech=reason == "speech")
         self.stale_logged = False
-        if reason == "speech" and self.retired and self.retired.serial == serial:
-            # Both VADs detected the same interruption. Keep the newer input.
+        target = self.playback(serial)
+        if reason in ("speech", "stop") and target and target.retired:
+            # The provider already retired this answer. Even a manual stop for
+            # the old audio must not cancel the new input or its answer.
             if self.input:
                 self.items[self.input] = epoch
             if self.output:
@@ -170,6 +231,12 @@ class VoiceStream:
         self.awaiting_call = False
         self.input = None
         out = self.output
+        if serial is None and out:
+            target = self.playback(out.serial)
+        if target and target.phase in ("completed", "stopped"):
+            # Muting still invalidates the microphone input. A drained player,
+            # however, has no outstanding audio to interrupt or truncate again.
+            target = None
         if out:
             self.gate.stop(out.serial)
         self.blocked = True
@@ -178,18 +245,21 @@ class VoiceStream:
         # second, including words captured before the browser detected speech.
         if not (self.up.o5 and reason == "speech"):
             self.up.buffer.clear()
-        self.trace(
-            "voice_interrupt",
-            played_ms=played if type(played) is int else 0,
-            reason="用户插话" if reason == "speech" else "本机停止播放",
-        )
+        if target or (out and not out.done):
+            self.trace(
+                "voice_interrupt",
+                media=target,
+                serial=out.serial if out else None,
+                delivery_stopped=True,
+                backend_stop="cancelled" if target and target.cancelled else "unknown",
+                played_ms=played if target and type(played) is int else None,
+                reason="用户插话" if reason == "speech" else "本机停止播放",
+            )
         self.output = None
-        if out:
-            if not self.up.native and not out.done:
-                await self.up.send("response.cancel", response_id=out.key)
-            await self.acknowledge(played, truncate=True, out=out)
-        elif self.retired and self.retired.serial == serial:
-            await self.cut(serial, played)
+        if out and not self.up.native and not out.done:
+            await self.up.send("response.cancel", response_id=out.key)
+        if target:
+            await self.acknowledge(target.serial, played, "stopped", truncate=True)
         if self.up.protocol == "openai" and reason != "speech":
             await self.up.send("input_audio_buffer.clear")
 
@@ -230,11 +300,15 @@ class VoiceStream:
             raise VoiceError("语音服务返回了不同的采样率。")
         raw = decode(data, multiple=width)
         count = len(raw) // width
-        if not out.samples:
-            self.trace("audio", samples=count, decision="收到首段音频")
-        out.samples += count
+        media = self.playback(out.serial)
+        if not media:
+            if len(self.playbacks) >= 64:
+                del self.playbacks[next(iter(self.playbacks))]
+            media = self.playbacks[out.serial] = Playback(out.key, out.epoch, out.serial)
+            self.trace("audio", media=media, samples=count, decision="收到首段音频")
+        media.samples += count
         if isinstance(item, str):
-            out.item = item
+            media.item = item
         await self.emit(
             "audio",
             seq=seq,
@@ -243,7 +317,7 @@ class VoiceStream:
             format="f32" if self.up.native else "pcm16",
         )
 
-    async def propose(self, text, *, call=None, review=False):
+    async def propose(self, text, *, call=None, review=False, serial=None):
         text = question(text)
         if not text or self.muted:
             return
@@ -260,18 +334,19 @@ class VoiceStream:
                 return
             self.trace(
                 "voice_question",
+                serial=serial,
                 input_id="Q" + str(self.counter),
                 decision=decision,
                 tool="analyze_view" if call else "",
             )
-            self.pending = (self.last_voice, self.epoch, text, call)
+            self.pending = (self.last_voice, self.epoch, text, call, serial)
             self.session.voice_input = (self.last_voice, text)
         await self.emit("echo" if review else "question", id=self.last_voice, text=text)
 
     async def resolved(self, identifier, op):
         if not self.pending or self.pending[:2] != (identifier, self.epoch):
             return self.stale()
-        _, _, q, call = self.pending
+        _, _, q, call, serial = self.pending
         self.pending = None
         if self.up.protocol != "openai":
             return
@@ -301,7 +376,11 @@ class VoiceStream:
                             saved=False,
                         )
         output = json.dumps(result, ensure_ascii=False)
-        self.trace("voice_result", decision="仅回填状态" if len(result) == 1 else "回填核验摘要")
+        self.trace(
+            "voice_result",
+            serial=serial,
+            decision="仅回填状态" if len(result) == 1 else "回填核验摘要",
+        )
         instruction = "简短说明工作台已处理，请用户查看屏幕。不要编造数据。"
         if call:
             await self.up.send(
@@ -323,11 +402,14 @@ class VoiceStream:
         self.gate.stop(out.serial)
         if response is not None and response.get("status") != "completed":
             return self.stale()
+        if media := self.playback(out.serial):
+            media.complete = True
+            self.check_played(media)
         if self.up.protocol != "openai":
             if out.text and not (self.sidecar or self.listener):
                 review = bool(self.up.o5)
                 if text := repeated_question(out.text, review=review):
-                    await self.propose(text, review=review)
+                    await self.propose(text, review=review, serial=out.serial)
                 else:
                     await self.emit(
                         "notice", message="没有识别到明确的问题，可用文字追问或启用同步听写。"
@@ -356,7 +438,7 @@ class VoiceStream:
         except (TypeError, KeyError, ValueError, RecursionError):
             return
         if isinstance(args, dict) and set(args) == {"question"}:
-            await self.propose(args["question"], call=key)
+            await self.propose(args["question"], call=key, serial=out.serial)
 
     async def native_event(self, event):
         legacy = event["type"] == "result"
@@ -442,8 +524,8 @@ class VoiceStream:
                     cut = None
                     if self.output and self.up.protocol == "openai":
                         self.gate.stop(self.output.serial)
-                        if self.output.samples:
-                            self.retired = self.output
+                        if media := self.playback(self.output.serial):
+                            media.retired = True
                             cut = self.output.serial
                         self.output = None
                     if len(self.items) > 4096:
@@ -476,6 +558,17 @@ class VoiceStream:
                 continue
             out = self.output
             if not kind.startswith("response."):
+                continue
+            # A confirmation is often delivered after the next answer has started.
+            # Keep it separate from our local decision to stop forwarding media.
+            if kind == "response.done" and response.get("status") == "cancelled":
+                media = next((m for m in self.playbacks.values() if m.key == key), None)
+                if media and not media.cancelled and not media.complete:
+                    media.cancelled = True
+                    self.trace("voice_cancelled", media=media, backend_stop="cancelled")
+                if out and out.key == key:
+                    out.done = True
+                    self.gate.stop(out.serial)
                 continue
             if not out or out.done or key != out.key or out.epoch != self.epoch:
                 self.stale()

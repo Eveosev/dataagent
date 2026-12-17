@@ -214,6 +214,7 @@ export class Collaborator {
   }
 
   applyGuidance(guidance) {
+    this.reconnect = false
     this.card = guidance.card
     this.text = guidance.text
     this.anchor = guidance.anchor
@@ -350,7 +351,10 @@ export class Collaborator {
       return
     }
     const card = this.partial ? null : this.card
-    if (!card) node.textContent = copy
+    if (this.reconnect && !this.partial && !this.audio) {
+      node.innerHTML = `<div>${h(copy)}</div>
+        <div class="sky-row"><button data-co="duplex">重新连接语音</button></div>`
+    } else if (!card) node.textContent = copy
     else {
       node.innerHTML = `<div class="sky-card-title"><b>${h(card.title)}</b>${card.percent ? '<strong>' + h(card.percent) + '</strong>' : ''}</div>
         <div>${h(card.detail)}</div>${Number.isFinite(card.progress) ? `<progress max="100" value="${card.progress}" aria-label="增长贡献"></progress>` : ''}`
@@ -566,9 +570,9 @@ export class Collaborator {
             this.refresh()
           },
           notice: (msg) => this.message(msg),
-          error: (msg) => {
+          error: (msg, reconnect) => {
             this.disconnect()
-            this.message(msg)
+            this.message(msg, reconnect)
           },
         },
         {
@@ -585,13 +589,15 @@ export class Collaborator {
   }
 
   clearReply() {
+    this.reconnect = false
     this.echo = null
     this.unmark()
     this.card = this.anchor = this.text = null
     this.refresh()
   }
 
-  message(text) {
+  message(text, reconnect = false) {
+    this.reconnect = reconnect
     this.echo = null
     this.card = this.anchor = null
     this.text = text

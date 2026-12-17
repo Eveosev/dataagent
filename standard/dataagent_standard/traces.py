@@ -26,6 +26,10 @@ _CONTEXT = {
 _META = {
     "input_id": (str,),
     "response_id": (str,),
+    "model_session_id": (str,),
+    "phase": (str,),
+    "delivery_stopped": (bool,),
+    "backend_stop": (str,),
     "decision": (str,),
     "source_focus": (str,),
     "reason": (str,),

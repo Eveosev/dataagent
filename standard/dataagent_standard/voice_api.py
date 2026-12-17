@@ -24,11 +24,11 @@ def check(session, token):
         session.validate_preview()
 
 
-async def watch(stream, token, revision):
+async def watch(session, token, revision):
     while True:
         await asyncio.sleep(0.5)
-        stream.session.ws.duplex.active(revision)
-        await asyncio.to_thread(check, stream.session, token)
+        session.ws.duplex.active(revision)
+        await asyncio.to_thread(check, session, token)
 
 
 async def o5_clock(stream):
@@ -77,7 +77,7 @@ async def listen(stream):
         event = json.loads(text)
         kind = event["type"]
         if kind == "close":
-            return
+            return "closed"
         if kind == "interrupt":
             await stream.interrupt(
                 event["epoch"], event.get("played_ms", 0), event["reason"], event.get("response")
@@ -85,8 +85,9 @@ async def listen(stream):
         elif kind == "cut":
             await stream.cut(event.get("response"), event["played_ms"])
         elif kind == "ack":
-            if stream.output and stream.output.serial == event.get("response"):
-                await stream.acknowledge(event["played_ms"])
+            await stream.acknowledge(
+                event.get("response"), event["played_ms"], event.get("phase", "progress")
+            )
         elif kind == "dictation" and stream.sidecar:
             if stream.muted or event.get("epoch") != stream.epoch:
                 stream.stale()
@@ -111,22 +112,26 @@ async def listen(stream):
             raise VoiceError("实时控制事件无效。")
 
 
-async def negotiate(stack, peer, config, video, dictation):
+async def negotiate(stack, peer, config, video, dictation, guard):
     # No client media is valid before ready. A close or disconnect should also
     # release a queued provider session, without waiting for its handshake timer.
     opening = asyncio.create_task(
         stack.enter_async_context(open_gateway(config, video=video, dictation=dictation))
     )
     incoming = asyncio.create_task(peer.receive())
+    watcher = asyncio.create_task(guard)
+    jobs = (opening, incoming, watcher)
     try:
-        done, _ = await asyncio.wait((opening, incoming), return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
         if incoming in done:
             raise WebSocketDisconnect
+        if watcher in done:
+            watcher.result()
         return opening.result()
     finally:
-        for job in (opening, incoming):
+        for job in jobs:
             job.cancel()
-        await asyncio.gather(opening, incoming, return_exceptions=True)
+        await asyncio.gather(*jobs, return_exceptions=True)
 
 
 async def relay(peer, session, options):
@@ -152,18 +157,43 @@ async def relay(peer, session, options):
     ):
         raise VoiceError("本机中文听写不可用，请取消勾选后重试。")
     token = secrets.token_hex(16)
-    with session.lock:
-        session.voice_token = token
-        session.voice_input = None
-    await asyncio.to_thread(check, session, token)
+
+    def release():
+        with session.lock:
+            if session.voice_token == token:
+                session.voice_input = session.voice_token = None
+
     async with AsyncExitStack() as stack:
-        provider = await negotiate(stack, peer, config, video, local or sidecar)
+        with session.lock:
+            session.voice_token = token
+            session.voice_input = None
+            session.voice_connections += 1
+            connection = f"M{session.voice_connections}"
+        stack.callback(release)
+        await asyncio.to_thread(check, session, token)
+        try:
+            provider = await negotiate(
+                stack, peer, config, video, local or sidecar, watch(session, token, revision)
+            )
+        except VoiceError as exc:
+            # VoiceError only carries a locally chosen message. Never log a provider frame.
+            with session.lock:
+                if session.voice_token == token and session.status not in ("closed", "adopted"):
+                    session.record(
+                        "voice_failed",
+                        model_session_id=connection,
+                        method=config.protocol,
+                        voice_epoch=0,
+                        reason=str(exc),
+                    )
+            raise
         await asyncio.to_thread(check, session, token)
         session.ws.duplex.active(revision)
         stream = VoiceStream(
             session,
             provider,
             peer,
+            connection=connection,
             token=token,
             revision=revision,
             sidecar=sidecar,
@@ -173,27 +203,27 @@ async def relay(peer, session, options):
         caps = provider.capabilities()
         if local:
             caps["route"] = "local_dictation"
-        await stream.emit("ready", **caps)
+        await stream.emit("ready", model_session_id=connection, **caps)
         jobs = [
             asyncio.create_task(task)
-            for task in (listen(stream), stream.provider(), watch(stream, token, revision))
+            for task in (listen(stream), stream.provider(), watch(session, token, revision))
         ]
         if provider.o5:
             jobs.append(asyncio.create_task(o5_clock(stream)))
         if stream.listener:
             jobs.append(asyncio.create_task(stream.listener.run(stream)))
+        phase = "disconnected"
         try:
             done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
             for job in done:
-                job.result()
+                if job.result() == "closed":
+                    phase = "closed"
         finally:
             for task in jobs:
                 task.cancel()
             await asyncio.gather(*jobs, return_exceptions=True)
-            with session.lock:
-                if session.voice_token == token:
-                    session.voice_input = session.voice_token = None
-            stream.trace("voice_close", decision="已释放语音连接")
+            release()
+            stream.trace("voice_close", phase=phase, decision="已结束本机语音通道")
 
 
 async def voice_socket(peer: WebSocket, sid, cookie, secret):

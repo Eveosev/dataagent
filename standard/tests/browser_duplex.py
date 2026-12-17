@@ -500,3 +500,159 @@ def test_dgx_turn_boundary_and_private_live_captions(app):
         assert closed.wait(3)
         assert p.evaluate("simMic.track.readyState") == "ended"
         expect(reply).not_to_contain_text("你问的是")
+
+
+def test_answer_filter_separates_real_reconnections_and_playback(app):
+    def active(ws, read, send):
+        assert read()["type"] == "input_audio_buffer.append"
+        send("response.created", response={"id": "repeated-provider-id"})
+        send(
+            "response.output_audio.delta",
+            response_id="repeated-provider-id",
+            item_id="test-item",
+            delta=base64.b64encode(b"\x01\x00" * 6000).decode(),
+        )
+        send("response.done", response={"id": "repeated-provider-id", "status": "completed"})
+        for _ in ws:
+            pass
+
+    p = app
+    with gateway("openai", active=active) as (config, _):
+        start_audio(p, config)
+        for i in (1, 2):
+            if i == 2:
+                button(p, "展开 SkyLive").click()
+                button(p, "语音输入").click()
+                button(p, "开始连续对话").click()
+            p.wait_for_function("n => simMic.starts === n", arg=i)
+            expect(p.locator(".da-co-state")).to_have_text("正在聆听")
+            button(p, "结束连续对话").click()
+        nav(p, "追踪记录")
+        select = p.get_by_label("回答编号")
+        expect(select.locator("option")).to_have_count(3)
+        for i in (1, 2):
+            select.select_option(index=i)
+            rows = p.locator("[data-seq]")
+            expect(rows).to_have_count(3)
+            expect(rows.nth(0)).to_contain_text("收到音频")
+            expect(rows.nth(1)).to_contain_text("开始播放")
+            expect(rows.nth(2)).to_contain_text("播放完成")
+            rows.nth(2).click()
+            detail = p.get_by_role("region", name="事件详情")
+            expect(detail).to_contain_text(f"连接 M{i}")
+            expect(detail).to_contain_text("本机已播 250 ms")
+            expect(detail).not_to_contain_text("repeated-provider-id")
+        shot(p, "reconnected-playback")
+
+
+def test_stop_during_first_audio_buffer_reports_real_progress_and_no_completion(app):
+    def active(ws, read, send):
+        assert read()["type"] == "input_audio_buffer.append"
+        send("response.created", response={"id": "private-buffer"})
+        send(
+            "response.output_audio.delta",
+            response_id="private-buffer",
+            item_id="a",
+            delta=base64.b64encode(b"\x01\x00" * 96000).decode(),
+        )
+        send("response.done", response={"id": "private-buffer", "status": "completed"})
+        for _ in ws:
+            pass
+
+    p = app
+    with gateway("openai", active=active) as (config, _):
+        start_audio(p, config)
+        expect(p.locator(".da-co-state")).to_have_text("正在回答")
+        # The source is still playing. A receipt only at onended is too late for interruptions.
+        api = urljoin(p.url, "/api/analysis/traces")
+        key = p.request.get(api).json()["sessions"][0]["id"]
+
+        def reports():
+            events = p.request.get(api + "/" + key).json()["events"]
+            return [e["meta"] for e in events if e["kind"] == "playback"]
+
+        def observed(kind):
+            return p.evaluate(
+                """async ([id,kind]) => {
+              const until = performance.now() + 2100
+              while (performance.now() < until) {
+                const data = await (await fetch('/api/analysis/traces/'+id)).json()
+                if (data.events.some(e=>e.kind===kind)) return true
+                await new Promise(resolve => setTimeout(resolve, 50))
+              }
+              return false
+            }""",
+                [key, kind],
+            )
+
+        assert observed("playback")
+        assert [e["phase"] for e in reports()] == ["started"]
+        button(p, "结束连续对话").click()
+        assert observed("voice_close")
+        results = reports()
+        assert [e["phase"] for e in results] == ["started", "stopped"]
+        assert 0 < results[-1]["played_ms"] < 4000
+        assert p.evaluate("simMic.stops") == 1
+
+
+def test_lost_model_connection_offers_consent_and_reuses_live_analysis(app):
+    drop = Event()
+    sockets = []
+
+    def active(ws, read, send):
+        sockets.append(ws)
+        assert read()["type"] == "input_audio_buffer.append"
+        if len(sockets) == 1:
+            assert drop.wait(5)
+            send("session.closed")
+        else:
+            send_call(send, "2", "哪个区域营收最高？")
+        for _ in ws:
+            pass
+
+    p = app
+    with gateway("openai", active=active) as (config, _):
+        start_audio(p, config)
+        api = urljoin(p.url, "/api/analysis/traces")
+        sid = p.request.get(api).json()["sessions"][0]["id"]
+        drop.set()
+        retry = button(p, "重新连接语音")
+        expect(retry).to_be_visible()
+        assert p.evaluate("simMic.track.readyState") == "ended"
+        shot(p, "model-disconnected")
+        retry.click()
+        expect(p.locator(".da-co-permission")).to_be_visible()
+        assert len(sockets) == 1 and p.evaluate("simMic.captures") == 1
+        button(p, "开始连续对话").click()
+        expect(p.locator(".da-co-reply")).to_contain_text("华东营收最高")
+        assert len(sockets) == 2 and p.evaluate("simMic.captures") == 2
+        button(p, "结束连续对话").click()
+        traces = p.request.get(api + "/" + sid).json()["events"]
+        assert [e["meta"]["model_session_id"] for e in traces if e["kind"] == "voice_open"] == [
+            "M1",
+            "M2",
+        ]
+        assert (
+            next(e for e in traces if e["kind"] == "voice_close")["meta"]["phase"] == "disconnected"
+        )
+        assert sum(e["kind"] == "accepted" for e in traces) == 1
+        assert all("invocation_" not in str(e) for e in traces)
+
+
+def test_last_playback_receipt_uses_sample_count_across_short_chunks(app):
+    # 10 chunks of 240 PCM samples at 24 kHz are exactly 100 ms.
+    measured = app.evaluate("""async () => {
+      const { Playback } = await import('/web/voice-playback.js')
+      const rate = 24000, ctx = new OfflineAudioContext(1, rate, rate)
+      const player = new Playback(ctx, () => {}, () => {})
+      const data = btoa(String.fromCharCode(...new Uint8Array(480)))
+      for (let seq = 1; seq <= 10; ++seq)
+        player.append({response: 1, seq, format: 'pcm16', data}, rate)
+      await ctx.startRendering()
+      await new Promise(resolve => {
+        const drain = () => player.playing ? requestAnimationFrame(drain) : resolve()
+        drain()
+      })
+      return player.played
+    }""")
+    assert measured == 100

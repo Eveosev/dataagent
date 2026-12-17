@@ -17,10 +17,13 @@ const kinds = {
   text: '收到字幕',
   audio: '收到音频',
   voice_open: '连接实时语音',
+  voice_failed: '语音连接失败',
+  voice_cancelled: '模型服务确认取消',
   voice_mute: '麦克风状态',
   voice_question: '语音问题',
   voice_result: '语音结果回填',
   voice_interrupt: '语音打断',
+  playback: '播放回执',
   voice_chart: '共享图表',
   voice_close: '结束实时语音',
   listen: '转回监听',
@@ -28,12 +31,22 @@ const kinds = {
   'session.created': '会话开始',
   'session.closed': '会话结束',
 }
-const name = (e) => kinds[e.kind] || e.kind
+const playback = { started: '开始播放', completed: '播放完成', stopped: '停止播放' }
+const name = (e) => {
+  if (e.kind === 'voice_close' && e.meta?.phase === 'disconnected') return '语音连接中断'
+  return (e.kind === 'playback' && playback[e.meta?.phase]) || kinds[e.kind] || e.kind
+}
+const answer = (m) =>
+  [m?.model_session_id && '连接 ' + m.model_session_id, m?.response_id && '回答 ' + m.response_id]
+    .filter(Boolean)
+    .join(' · ')
+const answerKey = ({ meta: m }) =>
+  m?.response_id && (m.model_session_id ? m.model_session_id + '/' + m.response_id : m.response_id)
 const stale = (e) => e.kind === 'stale' || e.meta?.decision === 'stale'
 const filters = [
   ['事件类型', '全部事件', (e) => e.kind, (k) => kinds[k] || k],
   ['输入轮次', '全部轮次', (e) => e.context?.turn_seq || null, (v) => '第 ' + v + ' 轮'],
-  ['回答编号', '全部回答', (e) => e.meta?.response_id, (v) => '回答 ' + v],
+  ['回答编号', '全部回答', answerKey, (v, e) => (e.meta.model_session_id ? v.replace('/', ' · ') : '回答 ' + v)],
 ]
 
 function timelineItem(event, demo) {
@@ -41,7 +54,7 @@ function timelineItem(event, demo) {
   const time = !demo && ts_ms ? new Date(ts_ms).toLocaleTimeString('zh-CN', { hour12: false }) : ''
   const hint = [
     meta.input_id || (context?.turn_seq ? '第 ' + context.turn_seq + ' 轮' : ''),
-    meta.response_id && '回答 ' + meta.response_id,
+    answer(meta),
     meta.source_focus || context?.focus,
   ]
     .filter(Boolean)
@@ -93,7 +106,13 @@ function linkEvents(events) {
     e.sourceSeq = parent.seq
     if (e.generation == null || parent.generation !== e.generation) continue
     e.meta ??= {}
-    for (const key of ['input_id', 'response_id', 'source_focus']) e.meta[key] ??= parent.meta?.[key]
+    // A connection event can follow a reply without belonging to that reply.
+    if (e.meta.model_session_id) continue
+    for (const key of ['input_id', 'source_focus']) e.meta[key] ??= parent.meta?.[key]
+    if (!e.meta.response_id && parent.meta?.response_id) {
+      e.meta.response_id = parent.meta.response_id
+      if (parent.meta.model_session_id) e.meta.model_session_id = parent.meta.model_session_id
+    }
   }
 }
 
@@ -118,6 +137,8 @@ function detail(event, events, demo) {
     .join(' · ')
   const fields = [
     ['模型摘要（脱敏）', model],
+    ['下发状态', m.delivery_stopped && '已停止向浏览器发送这条回答'],
+    ['模型状态', m.backend_stop && (m.backend_stop === 'cancelled' ? '服务端已报告取消' : '尚未确认停止生成')],
     ['本次工具调用', m.tool === 'query' ? '数据查询（query）' : m.tool || '无调用记录'],
     [
       '媒体',
@@ -136,7 +157,7 @@ function detail(event, events, demo) {
   const facts = [
     c?.turn_seq && '第 ' + c.turn_seq + ' 轮',
     m.input_id && '输入 ' + m.input_id,
-    m.response_id && '回答 ' + m.response_id,
+    answer(m),
     event.generation && '执行代次 ' + event.generation,
   ].filter(Boolean)
   return `<div class="da-row">
@@ -265,11 +286,15 @@ export async function traces(view, initialSession, onBack) {
     linkEvents(events)
     selects.forEach((select, i) => {
       const [, all, read, format] = filters[i]
-      const values = [...new Set(events.map(read).filter((v) => v != null))]
+      const values = new Map()
+      for (const event of events) {
+        const v = read(event)
+        if (v != null && !values.has(v)) values.set(v, format(v, event))
+      }
       const chosen = keep ? select.value : ''
       const discarded = i === 0 && events.some(stale) ? option('discarded', '已丢弃', chosen) : ''
       select.innerHTML =
-        option('', all, chosen) + discarded + values.map((v) => option(v, format(v), chosen)).join('')
+        option('', all, chosen) + discarded + [...values].map(([v, label]) => option(v, label, chosen)).join('')
     })
     status.textContent = events.length ? '' : '此会话暂无可查看的事件。'
     get('.da-tr-body').hidden = !events.length

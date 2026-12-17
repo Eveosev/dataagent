@@ -45,7 +45,7 @@ export class Duplex {
     const context = (this.context = new AudioContext({ latencyHint: 'interactive' }))
     this.playback = new Playback(
       context,
-      (response, played_ms) => this.send({ type: 'ack', response, played_ms }),
+      (response, played_ms, phase) => this.send({ type: 'ack', response, played_ms, phase }),
       () => this.state(),
     )
     await Promise.all([
@@ -68,8 +68,8 @@ export class Duplex {
         this.fail('收到了不兼容的语音片段，请检查实时服务。')
       }
     }
-    socket.onclose = () => this.fail('语音连接已关闭，可重新连接或改用文字。')
-    socket.onerror = () => this.fail('无法建立实时连接，请重新打开本机工作区。')
+    socket.onclose = () => this.fail('语音连接已关闭，可重新连接或改用文字。', true)
+    socket.onerror = () => this.fail('实时连接已断开，请检查网络。', true)
     const timeout = ['agentcpm-o5', 'o5-realtime'].includes(this.config.protocol) ? 162000 : 32000
     this.timeout = setTimeout(() => this.fail('连接超时，请检查服务地址与协议。'), timeout)
   }
@@ -161,7 +161,7 @@ export class Duplex {
   }
 
   receive(message) {
-    if (message.type === 'error') return this.fail(message.message)
+    if (message.type === 'error') return this.fail(message.message, true)
     if (message.epoch !== this.epoch) return
     switch (message.type) {
       case 'ready':
@@ -244,10 +244,10 @@ export class Duplex {
     this.state()
   }
 
-  fail(message) {
+  fail(message, reconnect = false) {
     if (this.closed) return
     this.close()
-    this.handlers.error(message)
+    this.handlers.error(message, reconnect && this.ready && !document.hidden)
   }
 
   close() {
@@ -255,7 +255,7 @@ export class Duplex {
     this.closed = true
     clearTimeout(this.timeout)
     this.dictation?.close()
-    this.playback?.stop()
+    this.playback?.stop(true)
     for (const track of this.stream?.getTracks() || []) track.stop()
     if (this.captureNode) {
       this.captureNode.port.onmessage = null

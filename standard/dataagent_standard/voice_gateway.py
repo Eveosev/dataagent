@@ -193,6 +193,24 @@ class Gateway:
                 break
         raise VoiceError("握手事件与所选实时协议不匹配，请检查服务地址和协议。")
 
+    async def wait_o5_queue(self):
+        # Direct endpoints can wait silently for init. Once the gateway signals a
+        # queue, only queue_done grants the slot. open_gateway bounds the whole handshake.
+        silence = asyncio.timeout(3)
+        try:
+            async with silence:
+                while True:
+                    kind = (await self.receive())["type"]
+                    if kind == "session.queue_done":
+                        return
+                    if kind in ("session.queued", "queued", "session.queue_update", "queue_update"):
+                        silence.reschedule(None)
+                    elif kind != "rate_limits.updated":
+                        raise VoiceError("握手事件与所选实时协议不匹配，请检查服务地址和协议。")
+        except TimeoutError:
+            if not silence.expired():
+                raise
+
     async def handshake(self, *, dictation=False):
         if self.protocol == "openai":
             await self.expect("session.created")
@@ -223,10 +241,7 @@ class Gateway:
             self.verify_pcm(settings)
         elif self.protocol == "minicpm" or self.o5:
             if self.protocol == "o5-realtime":
-                # Some O5 gateways wait for session.init; others send queue state first.
-                with suppress(TimeoutError):
-                    async with asyncio.timeout(3):
-                        await self.expect("session.queue_done")
+                await self.wait_o5_queue()
             else:
                 async with asyncio.timeout(10 if self.o5 else 20):
                     await self.expect("session.queue_done")

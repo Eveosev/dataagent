@@ -31,7 +31,7 @@ AUDIO = base64.b64encode(struct.pack("<ff", 0.25, -0.25)).decode()
 
 
 @contextmanager
-def dgx(active=None, *, custom=False, profile=False, **health):
+def dgx(active=None, *, custom=False, profile=False, prelude=None, **health):
     events, errors = [], []
     closed = Event()
 
@@ -57,7 +57,10 @@ def dgx(active=None, *, custom=False, profile=False, **health):
             else:
                 assert ws.request.path == "/agentcpm"
                 assert "Authorization" not in ws.request.headers
-            send("session.queue_done")
+            if prelude:
+                prelude(ws, send)
+            else:
+                send("session.queue_done")
             init = read()
             assert init["type"] == "session.init"
             payload = init["payload"]
@@ -198,6 +201,61 @@ def next_event(ws):
     return event
 
 
+@pytest.mark.parametrize("signal", ["session.queued", "session.queue_update", None])
+def test_custom_o5_only_silent_gateways_can_skip_queue_done(client, signal):
+    def prelude(ws, send):
+        if signal:
+            send(signal, position=1)
+            try:
+                ws.recv(timeout=3.4)
+            except TimeoutError:
+                pass
+            else:
+                raise AssertionError("client sent init before queue_done")
+            send("session.queue_done")
+
+    with dgx(custom=True, prelude=prelude) as (cfg, events, closed):
+        result = client.post(ENDPOINT + "/test", json=cfg)
+        assert result.is_success, result.text
+        assert closed.wait(1) and events == ["session.init", "session.close"]
+
+
+def test_playback_after_dgx_has_resumed_listening_is_linked_to_finished_answer(client):
+    def active(read, send):
+        unit(read, send, 0)
+        send(
+            "response.spoken.delta",
+            unit_index=0,
+            steps=[{"text": "你问的是，哪个区域最高？"}],
+            audio=base64.b64encode(bytes(2400 * 4)).decode(),
+            sample_rate=24000,
+        )
+        send("response.spoken.end", unit_index=0, reason="turn_eos")
+
+    path, state = session_path(client)
+    with dgx(active) as (cfg, _, closed):
+        saved = client.post(ENDPOINT, json=cfg).json()
+        with connect(client, path) as ws:
+            startup(ws, saved)
+            send_second(ws, 0)
+            assert next_event(ws)["type"] == "audio"
+            assert next_event(ws)["type"] == "echo"
+            ws.send_json({"type": "ack", "response": 1, "played_ms": 100})
+            # A drained Web Audio queue still carries its last response number.
+            ws.send_json(
+                {"type": "interrupt", "reason": "mute", "response": 1, "epoch": 1, "played_ms": 100}
+            )
+            ws.send_json({"type": "mute", "muted": True})
+            ws.send_json({"type": "close"})
+            assert closed.wait(3)
+    events = client.get("/api/analysis/traces/" + state["session"]).json()["events"]
+    played = [e["meta"] for e in events if e["kind"] == "playback"]
+    assert [m["phase"] for m in played] == ["started", "completed"]
+    assert played[-1]["response_id"] == "V1" and played[-1]["played_ms"] == 100
+    assert any(e["kind"] == "voice_mute" for e in events)
+    assert not any(e["kind"] == "voice_interrupt" for e in events)
+
+
 @pytest.mark.parametrize("profile", [False, True])
 def test_custom_o5_uses_selected_endpoint_and_optional_profile(client, profile):
     def active(read, send):
@@ -318,3 +376,28 @@ def test_incomplete_echo_requires_explicit_review_and_empty_echo_is_never_action
     assert repeated_question("您问的是，按渠道分组。", review=True) == "按渠道分组"
     assert repeated_question("你想问的是，哪个区域营收最高？", review=True) == "哪个区域营收最高？"
     assert repeated_question("你问的是，按渠道分组，您问的是，华东") is None
+
+
+def test_replacing_settings_releases_queued_gateway_without_initializing_it(client):
+    queued, released = Event(), Event()
+
+    def prelude(ws, send):
+        send("session.queued", position=2)
+        queued.set()
+        try:
+            ws.recv(timeout=4)
+        except ConnectionClosed:
+            released.set()
+            raise
+        raise AssertionError("superseded voice settings cannot initialize a queued session")
+
+    path, _ = session_path(client)
+    with dgx(custom=True, prelude=prelude) as (cfg, events, _):
+        saved = client.post(ENDPOINT, json=cfg).json()
+        with connect(client, path) as ws:
+            ws.send_json({"type": "start", "revision": saved["revision"]})
+            assert queued.wait(2)
+            client.post(ENDPOINT, json=dict(cfg, model="another-model")).raise_for_status()
+            assert released.wait(2)
+            assert ws.receive_json()["type"] == "error"
+        assert not events
