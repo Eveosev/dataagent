@@ -156,7 +156,7 @@ export class Collaborator {
     document.addEventListener(
       'pointerdown',
       (e) => {
-        if (node.contains(e.target) || e.target.closest('[data-act=end-skylive]')) return
+        if (node.contains(e.target) || e.target.closest('[data-act=end-skylive], dialog[open]')) return
         this.collapse()
       },
       { capture: true, signal },
@@ -356,7 +356,17 @@ export class Collaborator {
         <div class="sky-row"><button data-co="duplex">重新连接语音</button></div>`
     } else if (!card) node.textContent = copy
     else {
-      node.innerHTML = `<div class="sky-card-title"><b>${h(card.title)}</b>${card.percent ? '<strong>' + h(card.percent) + '</strong>' : ''}</div>
+      const inspect = this.mark != null && !this.audio && !this.voice.listening && !this.live.pending
+      // Keep Studio's original focus target through mic shutdown and drawer interaction.
+      if (
+        this.renderedCard === card &&
+        node.querySelector('.sky-card-title') &&
+        !!this.button('inspect') === inspect
+      )
+        return
+      this.renderedCard = card
+      node.innerHTML = `<div class="sky-card-title"><b>${h(card.title)}</b>${card.percent ? '<strong>' + h(card.percent) + '</strong>' : ''}
+        ${inspect ? '<button type="button" data-co="inspect" title="查看分组详情" aria-label="查看分组详情" aria-controls="drawer" aria-haspopup="dialog">' + icon('chevron') + '</button>' : ''}</div>
         <div>${h(card.detail)}</div>${Number.isFinite(card.progress) ? `<progress max="100" value="${card.progress}" aria-label="增长贡献"></progress>` : ''}`
     }
     node.title = this.partial ? '' : copy
@@ -431,6 +441,9 @@ export class Collaborator {
         return this.handlers.settings()
       case 'trace':
         return this.handlers.trace()
+      case 'inspect':
+        this.button('inspect')?.focus({ preventScroll: true })
+        return this.handlers.inspect(this.mark)
       case 'deselect':
         this.menu = false
         return this.select(null)
@@ -610,13 +623,13 @@ export class Collaborator {
     this.handlers.select(label)
   }
 
-  selected() {
+  selected(explain = true) {
     this.clearReply()
     this.savedContribution = false
     this.quick = !!this.live.focus || !!this.live.preview
     this.mark = this.live.focus?.label
     const view = this.live.preview || this.live.root
-    if (this.live.focus) {
+    if (explain && this.live.focus) {
       const growth = view.scope_filters && view.insights?.growth
       if (growth && this.mark === growth.label) {
         this.applyGuidance(growth)

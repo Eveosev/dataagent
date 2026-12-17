@@ -1,15 +1,27 @@
-import { h, btn, icon, tool, number, call, span, title, unit } from './common.js'
-import { svgPlot } from './charts.js'
+import { h, btn, icon, number, call, span, resultTitle, unit } from './common.js'
+import { thumbnail } from './charts.js'
 
 // An unbounded viewport over the selected analysis and its parent results.
 // Only the layout is stored in the browser. Records and summaries stay in the workspace.
-export async function showMap(ui, ctx, current, chart, go) {
+export async function showMap(drawer, ctx, current, chart) {
+  const modal = document.createElement('div')
+  modal.className = 'da-map'
+  modal.innerHTML = '<p role="status" class="da-sub">正在读取分析记录…</p>'
+  const signal = drawer('结果画布', modal, true, 'result-map')
   const chain = [current]
   const seen = new Set([current.id])
   let prev = current.parent
   while (prev && !seen.has(prev) && chain.length < 50) {
     seen.add(prev)
-    const parent = await call('runs/' + prev)
+    let parent
+    try {
+      parent = await call('runs/' + prev, undefined, signal)
+    } catch {
+      if (signal.aborted) return
+      modal.textContent = '暂时无法读取上次分析，请关闭画布后重试。'
+      return
+    }
+    if (signal.aborted) return
     if (parent.source_id !== ctx.source.id) break
     chain.unshift(parent)
     prev = parent.parent
@@ -19,17 +31,11 @@ export async function showMap(ui, ctx, current, chart, go) {
   try {
     layout = JSON.parse(localStorage.getItem(storageKey) || '{}')
   } catch {}
-  const modal = document.createElement('dialog')
-  modal.className = 'da-map'
-  modal.setAttribute('aria-label', '结果画布')
-  modal.innerHTML = `<div class="da-map-head da-row"><h2>结果画布 <small>${chain.length} 项分析</small></h2><div class="da-actions">
+  modal.innerHTML = `<div class="da-map-head da-row"><small>${chain.length} 项分析</small><div class="da-actions">
     ${btn('smaller', '−', '', 'aria-label="缩小"')}<output></output>${btn('larger', '+', '', 'aria-label="放大"')}
-    ${btn('fit', '适应画布') + tool('exit', 'close', '关闭画布')}</div></div>
+    ${btn('fit', '适应画布')}</div></div>
     <div class="da-window" tabindex="0" aria-label="拖动画布或使用方向键平移"><div class="da-plane"></div></div>
     <div class="da-note">拖动空白处平移，拖动标题排列结果。点击图表返回相应分析。</div>`
-  modal.addEventListener('close', () => modal.remove(), { once: true })
-  document.body.append(modal)
-  modal.showModal()
   const frame = modal.querySelector('.da-window')
   const plane = modal.querySelector('.da-plane')
   const output = modal.querySelector('output')
@@ -45,14 +51,14 @@ export async function showMap(ui, ctx, current, chart, go) {
   }
   for (const [i, item] of chain.entries()) {
     const dom = document.createElement('article')
-    dom.className = 'da-surface da-map-card' + (current.id === item.id ? ' chosen' : '')
+    dom.className = 'card da-map-card' + (current.id === item.id ? ' chosen' : '')
     dom.style.width = w + 'px'
     dom.style.height = height + 'px'
     const config = item.id === current.id ? chart : item.chart
-    dom.innerHTML = `<header><b>${i + 1}</b>${h(title(item))}${icon('more')}</header>
-      <button data-id="${item.id}"><span>${span(item.current)}</span>
+    dom.innerHTML = `<header class="card-head"><b>${i + 1}</b>${h(resultTitle(item))}${icon('more')}</header>
+      <button type="button" data-act="run" data-id="${h(item.id)}"><span>${span(item.current)}</span>
         <strong>${number(item.current.total.value)} ${h(unit(item))}</strong>
-        <div class="da-mini">${svgPlot(item, config, w - 40, 186, true)}</div>
+        <div class="da-mini">${thumbnail(item, config, w - 40, 186)}</div>
       </button>`
     plane.append(dom)
     const pos = layout[item.id]
@@ -91,15 +97,10 @@ export async function showMap(ui, ctx, current, chart, go) {
   }
   modal.addEventListener('click', (e) => {
     const b = e.target.closest('button')
-    if (!b) return
-    if (b.dataset.id) {
-      modal.close()
-      go({ act: 'run', id: b.dataset.id })
-      return
-    }
+    if (!b || b.dataset.id) return
+    e.stopPropagation()
     const action = b.dataset.act
-    if (action === 'exit') modal.close()
-    else if (action === 'fit') fit()
+    if (action === 'fit') fit()
     else zoom(action === 'larger' ? 1.18 : 1 / 1.18)
   })
   frame.onpointerdown = (e) => {
@@ -155,4 +156,7 @@ export async function showMap(ui, ctx, current, chart, go) {
     }
   }
   fit()
+  const resize = new ResizeObserver(fit)
+  resize.observe(frame)
+  signal.addEventListener('abort', () => resize.disconnect(), { once: true })
 }

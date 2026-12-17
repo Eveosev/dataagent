@@ -309,6 +309,14 @@
 }
 .sky-card-title b {
   font-weight: 650;
+  margin-right: auto;
+}
+.sky-card-title [data-co='inspect'] {
+  flex: none;
+  margin: -5px -8px -5px -6px;
+  color: inherit;
+  width: 36px;
+  min-height: 36px;
 }
 .da-co-reply:has(progress) {
   width: min(332px, calc(100vw - 24px));

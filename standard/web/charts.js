@@ -132,6 +132,17 @@ export function svgPlot(r, chart, width, height, compact = false) {
   return svg + '</svg>'
 }
 
+export function thumbnail(r, chart, width, height) {
+  if (!r.rows.length) return '<span class="da-sub">没有匹配记录</span>'
+  if (chart.chart !== 'table') return svgPlot(r, chart, width, height, true)
+  const rows = r.rows.slice(0, 4)
+  return `<span class="da-mini-rows">
+    <strong>${h(r.plan.group || '分组')}</strong><strong>本期</strong>
+    ${rows.map((p) => `<span>${h(label(p))}</span><span>${number(p.value, 6)}</span>`).join('')}
+    ${rows.length < r.rows.length ? `<small>前 ${rows.length} / ${number(r.rows.length)} 组</small>` : ''}
+  </span>`
+}
+
 export function dataTable(r) {
   const hasBase = !!r.prior
   const head = ['分组', '本期' + (unit(r) ? '（' + unit(r) + '）' : '')]
@@ -170,21 +181,39 @@ export function dataTable(r) {
   )
 }
 
-export function mountPlot(target, r, chart, onPoint, mark) {
-  let stop = () => {}
+export function mountPlot(target, r, chart, onPoint, mark, selection) {
+  const stop = () => {}
   if (!target || !r.rows.length) return stop
+  const offset = chart.chart === 'line' ? chart.omitted : 0
+  function highlight() {
+    if (!selection) return
+    for (const el of target.querySelectorAll('[data-point]')) {
+      const active = r.rows[Number(el.dataset.point) + offset] === selection.point
+      el.setAttribute('aria-pressed', String(active))
+      el.closest('tr')?.classList.toggle('da-co-mark', active)
+    }
+  }
+  function select(point) {
+    if (selection) {
+      selection.point = point
+      highlight()
+    }
+    onPoint(point)
+  }
   if (chart.chart === 'table') {
     target.innerHTML = dataTable(r)
-    if (onPoint && r.plan.group && !r.plan.bucket) {
+    if (onPoint && ((r.plan.group && !r.plan.bucket) || (selection && r.plan.bucket))) {
       target.querySelectorAll('tbody tr').forEach((row, index) => {
         const label = row.cells[0]
         const button = document.createElement('button')
         button.className = 'da-text-btn'
         button.textContent = label.textContent
-        button.onclick = () => onPoint(r.rows[index])
+        button.dataset.point = index
+        button.onclick = () => select(r.rows[index])
         label.replaceChildren(button)
         if (mark != null && r.rows[index].label === mark) row.classList.add('da-co-mark')
       })
+      highlight()
     }
     return stop
   }
@@ -204,11 +233,13 @@ export function mountPlot(target, r, chart, onPoint, mark) {
       svgPlot(r, chart, plotWidth, height - 2) +
       '</div>'
     target.append(tip)
-    if (mark != null) {
-      const index = r.rows.findIndex((p) => p.label === mark) - offset
+    highlight()
+    if (mark != null || selection?.point) {
+      const index =
+        (selection ? r.rows.indexOf(selection.point) : r.rows.findIndex((p) => p.label === mark)) - offset
       const hit = target.querySelector('[data-point="' + index + '"]')
       if (hit) {
-        hit.classList.add('da-co-mark')
+        if (!selection) hit.classList.add('da-co-mark')
         const left = Number(hit.getAttribute('x'))
         const w = Number(hit.getAttribute('width'))
         if (left < target.scrollLeft || left + w > target.scrollLeft + width)
@@ -218,7 +249,6 @@ export function mountPlot(target, r, chart, onPoint, mark) {
   }
   const observer = new ResizeObserver(draw)
   observer.observe(target)
-  const offset = chart.chart === 'line' ? chart.omitted : 0
   function event(e) {
     const hit = e.target.closest('[data-point]')
     if (e.type === 'mouseleave' || e.type === 'focusout' || !hit) {
@@ -229,7 +259,7 @@ export function mountPlot(target, r, chart, onPoint, mark) {
     if (e.type === 'click' || (e.type === 'keydown' && ['Enter', ' '].includes(e.key))) {
       e.preventDefault()
       tip.hidden = true
-      onPoint(p)
+      select(p)
       return
     }
     if (e.type === 'keydown') return

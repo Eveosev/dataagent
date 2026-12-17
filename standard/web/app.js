@@ -10,6 +10,7 @@ import * as details from './details.js'
 import { editor, confirmForm } from './editor.js'
 import { settings } from './settings.js'
 import { showMap } from './map.js'
+import { showResult } from './result-drawer.js'
 import { exploreWorkbook, workbookOptions } from './explore.js'
 
 const fragment = new URLSearchParams(location.hash.slice(1))
@@ -35,14 +36,19 @@ const ui = mountStudio(document.querySelector('#app'), {
   onNavigate: (id) => safe(() => navigate(id)),
 })
 const v = ui.view
+let drawerLife
 ui.drawer.addEventListener('close', () => {
-  if (!ui.drawer.open) ui.drawer.querySelector('.drawer-content').replaceChildren()
+  if (ui.drawer.open) return
+  drawerLife?.abort()
+  ui.drawer.querySelector('.drawer-content').replaceChildren()
+  delete ui.drawer.dataset.drawerType
+  ui.drawer.classList.remove('da-wide')
 })
 let index,
   ctx,
   r,
   chart,
-  point,
+  boardItems,
   checks,
   mode = initial,
   settingsDraft = '',
@@ -69,9 +75,26 @@ function notify(message) {
   else document.body.append(toast)
   timer = setTimeout(() => (toast.hidden = true), 4200)
 }
-function drawer(name, node, wide = false) {
+function drawer(name, node, wide = false, type = '') {
+  drawerLife?.abort()
+  drawerLife = new AbortController()
   ui.drawer.classList.toggle('da-wide', wide)
+  ui.drawer.dataset.drawerType = type
   ui.openDrawer(name, node)
+  return drawerLife.signal
+}
+function inspect(view, point) {
+  showResult(drawer, { source: ctx.source, result: r, chart, live, view, point })
+}
+function showTrace() {
+  const node = document.createElement('div')
+  const signal = drawer('协作追踪', node, true, 'analysis-trace')
+  const session = live?.state?.session || traceId
+  if (!session) {
+    node.innerHTML = '<p class="da-sub">本次分析还没有追踪记录。可以先提问或选择图表中的分组。</p>'
+    return
+  }
+  traces(node, session, null, signal)
 }
 function fail(error) {
   if (error.status === 401) login(error.message)
@@ -97,6 +120,7 @@ async function safe(fn) {
 }
 
 function login(message) {
+  ui.closeDrawer()
   resetLive()
   ctx = null
   ui.actions.replaceChildren()
@@ -198,7 +222,7 @@ async function navigate(id, showPlatform = false) {
   if (collaborate) id = 'analysis'
   if (co && !collaborate) endCollaboration()
   const config = id === 'settings' ? await call('settings/model') : null
-  const items = id === 'board' ? await Promise.all(index.pinned.map((row) => call('runs/' + row.id))) : []
+  boardItems = id === 'board' ? await Promise.all(index.pinned.map((row) => call('runs/' + row.id))) : []
   unmount()
   unmount = () => {}
   ui.closeDrawer()
@@ -214,7 +238,7 @@ async function navigate(id, showPlatform = false) {
   if (config) {
     updateModel(config)
     settings(v, config, index.platform, safe, updateModel, showPlatform)
-  } else if (id === 'board') v.innerHTML = pages.board(items, index)
+  } else if (id === 'board') v.innerHTML = pages.board(boardItems, index)
   else if (id === 'traces') unmount = await traces(v, traceId, () => safe(() => navigate('analysis')))
   else if (!ctx) v.innerHTML = pages.startPage()
   else if (id === 'data') v.innerHTML = pages.sources(ctx, index)
@@ -258,7 +282,13 @@ function openCollaboration(showGrowth = false) {
       render()
     },
     settings: (section) => safe(() => navigate('settings', section)),
-    trace: () => safe(() => navigate('traces')),
+    trace: () => safe(showTrace),
+    inspect: (label) =>
+      safe(() => {
+        const row = r.rows.find((item) => item.label === label)
+        if (!row || live.pending) return
+        inspect('graph', row)
+      }),
     edit: (review) => edit(review.plan, review.question, review.reason, 'editor', review),
     undo: () =>
       safe(async () => {
@@ -340,6 +370,7 @@ function updateLive(status, result) {
   traceId = live.state.session
   const displayed = r?.id
   r = result
+  if (r.id !== displayed && ui.drawer.dataset.drawerType === 'chat-evidence') ui.closeDrawer()
   if (status === 'preview' || status === 'ready' || r.id !== displayed) chart = r.chart
   co?.update(status, result)
   const review = live.state.review
@@ -360,8 +391,7 @@ function render(draft = by('#ask textarea')?.value || '') {
     chart,
     (p) => {
       if (co && r.plan.group && !r.plan.bucket && p.label != null && p.rows) return co.select(p.label)
-      point = p
-      drawer('分组详情', details.focusPoint(r, p, live))
+      inspect('graph', p)
     },
     co?.mark,
   )
@@ -584,7 +614,9 @@ async function handle(data) {
       return openCollaboration()
     case 'focus':
       if (live.pending) return notify('请等待当前结果或点击停止。')
-      await live.select(point.label)
+      if (data.result !== r.id) return
+      await live.select(r.rows[Number(data.position)].label)
+      co?.selected(false)
       mobile = 'chat'
       ui.closeDrawer()
       render()
@@ -595,7 +627,7 @@ async function handle(data) {
       live.focus = null
       return render()
     case 'trace':
-      return navigate('traces')
+      return showTrace()
     case 'undo-preview':
       return live.revert()
     case 'adopt': {
@@ -654,20 +686,31 @@ async function handle(data) {
       }
       return propose(data.q, !!by('#ask input[name=model]')?.checked)
     case 'map':
-      return showMap(ui, ctx, r, chart, (data) => safe(() => handle(data)))
-    case 'previous-proof':
-      return drawer('上次分析依据', details.historicalProof(ctx.source, ctx.previous))
-    case 'root-proof':
-      return drawer('分析依据', details.historicalProof(ctx.source, live.root))
-    case 'proof':
-      return drawer('分析依据', details.proof(ctx.source, r, !!live?.preview))
-    case 'sql':
-      return drawer('只读 SQL', details.query(r))
-    case 'evidence': {
-      const scope = data.scope || 'current'
-      const info = await call(rid('/evidence?scope=' + scope + '&offset=' + (data.offset || 0)))
-      return drawer('来源明细', details.records(info, scope), true)
+      return showMap(drawer, ctx, r, chart)
+    case 'board-card': {
+      const result = boardItems.find((item) => item.id === data.id)
+      const source = index.sources.find((item) => item.id === result?.source_id)
+      if (source) showResult(drawer, { source, result, chart: result.chart, origin: '收藏看板' })
+      return
     }
+    case 'result-card':
+    case 'proof': {
+      const view = data.act === 'result-card' ? 'graph' : 'proof'
+      if (!['previous', 'root'].includes(data.from)) return inspect(view)
+      const previous = data.from === 'previous'
+      const result = previous ? ctx.previous : live?.root
+      if (!result) return
+      return showResult(drawer, {
+        source: ctx.source,
+        result,
+        chart: result.chart,
+        origin: previous ? '上次分析' : '原分析',
+        view,
+      })
+    }
+    case 'sql':
+    case 'evidence':
+      return inspect(data.act)
     case 'pin':
       return pin(r.id, !r.pinned)
     case 'unpin':
@@ -697,6 +740,8 @@ async function handle(data) {
       )
     }
     case 'drill': {
+      if (data.result !== r.id) return
+      const point = r.rows[Number(data.position)]
       const filters = r.plan.filters.filter((f) => f.field !== r.plan.group)
       filters.push({ field: r.plan.group, value: point.label })
       const next = { ...r.plan, filters }
@@ -715,6 +760,7 @@ async function handle(data) {
 document.querySelector('#app').addEventListener('click', (event) => {
   const b = event.target.closest('[data-act]')
   if (!b || b.disabled || !index) return
+  if (b.getAttribute('aria-haspopup') === 'dialog') b.focus({ preventScroll: true })
   if (b.dataset.act === 'stop') return live?.stop().catch(fail)
   safe(() => handle(b.dataset))
 })

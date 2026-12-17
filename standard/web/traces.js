@@ -46,7 +46,12 @@ const stale = (e) => e.kind === 'stale' || e.meta?.decision === 'stale'
 const filters = [
   ['事件类型', '全部事件', (e) => e.kind, (k) => kinds[k] || k],
   ['输入轮次', '全部轮次', (e) => e.context?.turn_seq || null, (v) => '第 ' + v + ' 轮'],
-  ['回答编号', '全部回答', answerKey, (v, e) => (e.meta.model_session_id ? v.replace('/', ' · ') : '回答 ' + v)],
+  [
+    '回答编号',
+    '全部回答',
+    answerKey,
+    (v, e) => (e.meta.model_session_id ? v.replace('/', ' · ') : '回答 ' + v),
+  ],
 ]
 
 function timelineItem(event, demo) {
@@ -138,7 +143,10 @@ function detail(event, events, demo) {
   const fields = [
     ['模型摘要（脱敏）', model],
     ['下发状态', m.delivery_stopped && '已停止向浏览器发送这条回答'],
-    ['模型状态', m.backend_stop && (m.backend_stop === 'cancelled' ? '服务端已报告取消' : '尚未确认停止生成')],
+    [
+      '模型状态',
+      m.backend_stop && (m.backend_stop === 'cancelled' ? '服务端已报告取消' : '尚未确认停止生成'),
+    ],
     ['本次工具调用', m.tool === 'query' ? '数据查询（query）' : m.tool || '无调用记录'],
     [
       '媒体',
@@ -179,17 +187,19 @@ function detail(event, events, demo) {
       .join('')}</dl>`
 }
 
-export async function traces(view, initialSession, onBack) {
+export async function traces(view, initialSession, onBack, signal) {
   const root = document.createElement('div')
   root.className = 'da-page da-traces'
   root.innerHTML =
-    pageTitle(
-      '追踪记录',
-      '只读回放，查看事件发生时的上下文和处理结果。',
-      `<button class="da-btn" data-back>${icon('arrowLeft')}返回工作台</button>`,
-    ) +
+    (onBack
+      ? pageTitle(
+          '追踪记录',
+          '只读回放，查看事件发生时的上下文和处理结果。',
+          `<button class="da-btn" data-back>${icon('arrowLeft')}返回工作台</button>`,
+        )
+      : '') +
     `
-    <section class="da-surface da-tr-browser">
+    <section class="da-surface da-tr-browser${onBack ? '' : ' card'}">
       <div class="da-tr-session da-actions">
         <label class="da-picker">${icon('history')}<select aria-label="追踪会话"></select>${icon('chevron')}</label>
         <span class="da-sub" data-stamp></span>
@@ -294,7 +304,9 @@ export async function traces(view, initialSession, onBack) {
       const chosen = keep ? select.value : ''
       const discarded = i === 0 && events.some(stale) ? option('discarded', '已丢弃', chosen) : ''
       select.innerHTML =
-        option('', all, chosen) + discarded + [...values].map(([v, label]) => option(v, label, chosen)).join('')
+        option('', all, chosen) +
+        discarded +
+        [...values].map(([v, label]) => option(v, label, chosen)).join('')
     })
     status.textContent = events.length ? '' : '此会话暂无可查看的事件。'
     get('.da-tr-body').hidden = !events.length
@@ -314,7 +326,11 @@ export async function traces(view, initialSession, onBack) {
     const resume = after > 0
     const items = []
     for (;;) {
-      const page = await call('analysis/traces/' + encodeURIComponent(current.id) + '?after=' + after)
+      const page = await call(
+        'analysis/traces/' + encodeURIComponent(current.id) + '?after=' + after,
+        undefined,
+        signal,
+      )
       if (request !== revision) return
       if (page.id !== current.id || (page.has_more && !page.events.length)) throw new Error()
       for (const event of page.events) {
@@ -355,7 +371,7 @@ export async function traces(view, initialSession, onBack) {
     session.disabled = refresh.disabled = true
     clear('正在读取追踪记录…')
     try {
-      const { sessions } = await call('analysis/traces')
+      const { sessions } = await call('analysis/traces', undefined, signal)
       if (request !== revision) return
       const current = id ? sessions.find((s) => s.id === id) : sessions[0]
       session.innerHTML =
@@ -376,7 +392,7 @@ export async function traces(view, initialSession, onBack) {
     }
   }
 
-  get('[data-back]').onclick = () => onBack()
+  if (onBack) get('[data-back]').onclick = onBack
   refresh.onclick = () => load(session.value, true)
   session.onchange = () => load(session.value)
   selects.forEach((s) => (s.onchange = () => filter(selected?.seq)))
@@ -395,10 +411,12 @@ export async function traces(view, initialSession, onBack) {
     range.focus({ preventScroll: true })
   }
 
-  await load(initialSession)
-  return () => {
+  const dispose = () => {
     ++revision
     resize.disconnect()
     clearTimeout(timer)
   }
+  signal?.addEventListener('abort', dispose, { once: true })
+  await load(initialSession)
+  return dispose
 }

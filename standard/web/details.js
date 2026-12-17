@@ -54,19 +54,20 @@ export function historicalProof(s, r) {
 }
 
 export function query(r) {
-  return block(`<p class="da-sub">查询在独立的只读快照中执行。问号参数按顺序绑定，日期上界取截止日的次日。</p>${[
-    r.current,
-    r.prior,
-  ]
-    .filter(Boolean)
-    .map(
-      (obj, i) => `<h3>${i ? '比较期' : '本期'} · ${span(obj)}</h3>
+  return block(
+    `<p class="da-sub">查询在独立的只读快照中执行。问号参数按顺序绑定，日期上界取截止日的次日。</p>${[
+      r.current,
+      r.prior,
+    ]
+      .filter(Boolean)
+      .map(
+        (obj, i) => `<h3>${i ? '比较期' : '本期'} · ${span(obj)}</h3>
       <pre>${h(obj.query.sql)}</pre><small>绑定参数</small>
       <pre>${h(JSON.stringify(obj.query.params, null, 2))}</pre>
       <details><summary>合计和明细查询</summary><pre>${h(obj.query.totalSql)}</pre><pre>${h(obj.query.detailSql)}</pre></details>`,
-    )
-    .join('')}
-    ${btn('proof', '分析依据', 'trace')}`)
+      )
+      .join('')}`,
+  )
 }
 function anchor(item) {
   const a = item.anchor.selector
@@ -85,16 +86,17 @@ export function records(data, scope) {
     )}
     <div class="da-row da-paging">${btn('evidence', '上一页', 'arrowLeft', `data-scope="${scope}" data-offset="${data.offset - 20}" ${data.offset === 0 ? 'disabled' : ''}`)}
     <span>${data.total ? data.offset + 1 : 0} – ${data.offset + data.records.length}</span>
-    ${btn('evidence', '下一页', 'arrowRight', `data-scope="${scope}" data-offset="${data.offset + 20}" ${data.offset + data.records.length >= data.total ? 'disabled' : ''}`)}</div>
-    ${btn('proof', '分析依据', 'trace')}`)
+    ${btn('evidence', '下一页', 'arrowRight', `data-scope="${scope}" data-offset="${data.offset + 20}" ${data.offset + data.records.length >= data.total ? 'disabled' : ''}`)}</div>`)
 }
 
-export function focusPoint(r, p, live) {
-  return block(`<h3>${h(label(p))}</h3><dl><dt>本期</dt><dd>${number(p.value, 6)} ${h(unit(r))}</dd>
+export function focusPoint(r, p, live, historical) {
+  const insights = Object.values(r.insights || {}).filter((insight) => insight.label === p.label)
+  return block(`<h3>${h(label(p))}</h3>
+   ${insights.map(({ card }) => `<p>${h(card.title)}${card.percent ? ' · ' + h(card.percent) : ''}，${h(card.detail)}</p>`).join('')}
+   <dl><dt>本期</dt><dd>${number(p.value, 6)} ${h(unit(r))}</dd>
    ${r.prior ? `<dt>比较期</dt><dd>${number(p.base, 6)}</dd><dt>变化</dt><dd>${pct(p.change)}</dd>` : ''}
    <dt>有效记录</dt><dd>${p.used} / ${p.rows}</dd></dl>
-   ${r.plan.group && !r.plan.bucket && p.label != null ? (live && p.rows ? btn('focus', '选中并追问', 'spark', '', 'primary') : btn('drill', '只分析该分组', 'search', '', 'primary')) : ''}
-   ${btn('proof', '查看分析依据', 'trace')}`)
+   ${!historical && r.plan.group && !r.plan.bucket && p.label != null ? (live && p.rows ? btn('focus', '选中并追问', 'spark', '', 'primary') : btn('drill', '只分析该分组', 'search', '', 'primary')) : ''}`)
 }
 
 export function reports(r) {

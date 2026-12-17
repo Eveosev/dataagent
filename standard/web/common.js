@@ -41,6 +41,7 @@ export const title = (r) => {
   const group = r.plan.bucket ? '按' + periods[r.plan.bucket] : r.plan.group ? '各' + r.plan.group : ''
   return group + metricTitle(r) + (r.plan.bucket ? '趋势' : '')
 }
+export const resultTitle = (r) => (r.scope_filters?.map((f) => f.value).join(' · ') || '') + title(r)
 export const tool = (action, glyph, text, attrs = '', className = '') =>
   '<button type="button" data-act="' +
   action +
@@ -105,14 +106,14 @@ export const empty = (glyph, title, text, action = '') =>
   '</p>' +
   action +
   '</div>'
-export const call = async (path, body = undefined) => {
+export const call = async (path, body = undefined, signal) => {
   const opts =
     body === undefined
       ? {}
       : body instanceof File
         ? { method: 'POST', body }
         : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-  const res = await fetch('/api/' + path, opts)
+  const res = await fetch('/api/' + path, { ...opts, signal })
   const json = await res.json().catch(() => ({ detail: '本地服务暂时不可用，请重试' }))
   if (!res.ok) throw Object.assign(new Error(json.detail), { status: res.status, tables: json.tables })
   return json

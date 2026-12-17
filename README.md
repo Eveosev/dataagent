@@ -30,9 +30,11 @@ DataAgent 可以在本地分析表格、核对业务口径、追溯每个数字�
 4. 点右上角 **SkyLive**，展开图表右下方的浮标，输入「哪个区域营收最高？」。点「追问华东」按渠道预览，确认后再采用。连续语音在左下角「设置 → 实时语音」单独接入，见 [SkyLive 使用指南](standard/README.md#启动-skylive-实时协作) 和 [DGX Spark 自部署接入](standard/README.md#使用自部署的-minicpm-o-45)。
 
 <details>
-<summary>查看工作台截图</summary>
+<summary>查看工作台和 Studio 抽屉截图</summary>
 
-![工作台左侧展示提问与追问，右侧展示六个区域的季度营收及环比](docs/dataagent-盘点材料/standard/workbench.png)
+![工作台左侧展示提问与追问，右侧展示六个区域的季度营收及环比](docs/dataagent-盘点材料/standard/studio-workbench.png)
+
+点对话里的「各区域营收」结果卡，在 [Studio 抽屉](docs/dataagent-盘点材料/standard/studio-drawer.png)里查看华东的数值和分析依据。采用追问结果后，可以在[结果画布](docs/dataagent-盘点材料/standard/studio-map.png)并排查看两次分析。
 
 </details>
 

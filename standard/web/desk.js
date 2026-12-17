@@ -6,7 +6,7 @@ import {
   empty,
   number,
   pct,
-  title,
+  resultTitle,
   unit,
   label,
   contrast,
@@ -100,7 +100,8 @@ function previousTurns(ctx, r) {
       <div class="da-message">${h(previous.question)}</div>
       <div class="da-byline"><span class="da-agent">${icon('spark')}</span>DataAgent</div>
       <div class="da-answer">${story(previous, true)}</div>
-      <button type="button" class="da-text-btn" data-act="previous-proof" aria-label="查看上次分析依据">${icon('trace')}查看分析依据</button></div>`)
+      ${resultCard(previous, previous.chart, 'previous')}
+      <button type="button" class="da-text-btn" data-act="proof" data-from="previous" aria-label="查看上次分析依据">${icon('trace')}查看分析依据</button></div>`)
     parent = previous.parent
   }
   while (parent && turns.length < 100) {
@@ -131,7 +132,17 @@ function savedQuestion(r) {
   return `<div class="da-message" title="${h(r.question)}">${h(text)}</div>`
 }
 
-function chat(ctx, r, model, live) {
+function resultCard(r, chart, from) {
+  const kind = { bar: '柱状图', line: '折线图', table: '表格' }[chart.chart]
+  const note = from === 'previous' ? '上次分析' : from === 'preview' ? '预览 · 未保存' : kind
+  return `<button type="button" class="chat-graph-card da-result-card" data-act="result-card"
+    data-from="${from}" aria-haspopup="dialog" aria-controls="drawer">
+    <span class="chat-graph-icon">${icon(chart.chart)}</span>
+    <span class="chat-graph-text"><strong>${h(resultTitle(r))}</strong>
+    <small>${note} · ${number(r.current.total.value)} ${h(unit(r))}</small></span>${icon('chevron')}</button>`
+}
+
+function chat(ctx, r, chart, model, live) {
   const followUp = ctx.previous && ctx.previous.id === r?.parent
   return (
     '<section class="da-chat da-surface" aria-label="分析对话">' +
@@ -154,15 +165,17 @@ function chat(ctx, r, model, live) {
         ctx.source.columns.length +
         ' 个字段。你可以直接提问，也可以选择字段和计算方式。') +
     '</div>' +
+    (r ? resultCard(r, live?.preview ? r.chart : chart, live?.preview ? 'root' : 'current') : '') +
     (r && !followUp
-      ? '<button type="button" class="da-text-btn" data-act="' +
-        (live?.preview ? 'root-proof' : 'proof') +
+      ? '<button type="button" class="da-text-btn" data-act="proof" data-from="' +
+        (live?.preview ? 'root' : 'current') +
         '">' +
         icon('trace') +
         (r.current.check.empty ? '查看匹配情况' : '查看分析依据') +
         icon('chevron') +
         '</button>'
       : '') +
+    (live?.preview ? resultCard(live.preview, chart, 'preview') : '') +
     (followUp
       ? '<div class="sky-return">'
       : '<div class="da-ideas"><small>' + (r ? '继续分析' : '试着提问') + '</small>') +
@@ -242,7 +255,7 @@ function outcome(ctx, r, chart, preview) {
         '</div></div>'
       : '') +
     '<div class="da-row da-result-heading"><div><h1>' +
-    h(scope + title(r)) +
+    h(resultTitle(r)) +
     '</h1><div class="da-sub">' +
     span(cur) +
     (s.demo ? '　·　合成示例' : '') +
@@ -250,7 +263,7 @@ function outcome(ctx, r, chart, preview) {
     '</div></div><div class="da-actions">' +
     (preview
       ? tool('trace', 'trace', '查看追踪')
-      : tool('map', 'expand', '打开结果画布') +
+      : tool('map', 'home', '打开结果画布', 'aria-haspopup="dialog" aria-controls="drawer"') +
         tool('pin', 'layers', r.pinned ? '移出看板' : '加入看板', 'aria-pressed="' + r.pinned + '"') +
         btn('export', '导出', 'download', 'aria-label="导出"')) +
     '</div></div>' +
@@ -279,8 +292,10 @@ function outcome(ctx, r, chart, preview) {
     '</span>' +
     (base ? '<span title="' + span(base) + '"><i class="base"></i>比较期</span>' : '') +
     '</div>' +
-    '<div class="da-types" role="group" aria-label="图表类型">' +
+    '<div class="da-actions"><div class="da-types" role="group" aria-label="图表类型">' +
     segment +
+    '</div>' +
+    tool('result-card', 'expand', '展开图表', 'aria-haspopup="dialog" aria-controls="drawer"') +
     '</div></div>' +
     (r.rows.length
       ? '<div class="da-chart" data-chart="' + type + '"></div>'
@@ -331,7 +346,7 @@ export function desk(ctx, r, chart, model, mobile, live) {
     '<div class="da-desk" data-side="' +
     mobile +
     '">' +
-    chat(ctx, live?.preview ? live.root : r, model, live) +
+    chat(ctx, live?.preview ? live.root : r, chart, model, live) +
     outcome(ctx, r, chart, live?.preview) +
     '</div>'
   )

@@ -8,14 +8,14 @@ import {
   number,
   types,
   pct,
-  title,
+  resultTitle,
   unit,
   quality,
   span,
   dateText,
   pageTitle,
 } from './common.js'
-import { svgPlot } from './charts.js'
+import { thumbnail } from './charts.js'
 import { workbookReport } from './explore.js'
 
 const box = (name, content, actions = '') => `<section class="da-surface da-section">
@@ -164,11 +164,13 @@ export function board(items, index) {
         : `<div class="da-boards">${items
             .map(
               (r) => `<article class="da-surface da-section">
-      <div class="da-row"><h2>${h(title(r))}</h2>${tool('unpin', 'close', '移出看板', 'data-id="' + r.id + '"')}</div>
+      <div class="da-row"><h2>${h(resultTitle(r))}</h2>${tool('unpin', 'close', '移出看板', 'data-id="' + r.id + '"')}</div>
       <p class="da-sub">${h(index.sources.find((s) => s.id === r.source_id)?.name)} · ${span(r.current)}</p>
       <p class="da-score">${number(r.current.total.value)} ${h(unit(r))}
         <small class="${quality(r.change)}">${r.prior ? pct(r.change) : ''}</small></p>
-      <div class="da-mini">${svgPlot(r, r.chart, 480, 202, true)}</div><div class="da-row"><span class="da-sub">${h(dateText(r.created))}</span>
+      <button type="button" class="da-mini" data-act="board-card" data-id="${h(r.id)}"
+        aria-label="查看图表 · ${h(resultTitle(r))}" aria-haspopup="dialog" aria-controls="drawer">
+        ${thumbnail(r, r.chart, 480, 202)}</button><div class="da-row"><span class="da-sub">${h(dateText(r.created))}</span>
       ${btn('run', '打开分析', 'arrowRight', 'data-source="' + r.source_id + '" data-id="' + r.id + '"')}</div></article>`,
             )
             .join('')}</div>`
