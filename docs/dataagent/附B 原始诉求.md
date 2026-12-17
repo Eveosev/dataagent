@@ -162,3 +162,7 @@ feishu_obj: THaBd1ahRowfMex56mBcKU9Anwh
 > agentcpm的session里，加入了全双工相关的session管理，拉取最新的包，并且参考它，判断你做的，和他做的区别是什么
 
 > 修正这些问题；配套升级也记录一下，下午我来使用dgx spark和open ai 模型分别测试
+
+## 2026-12-17 Studio 抽屉卡片
+
+> 有的图形，等信息，应当复用studio的抽屉卡片逻辑
