@@ -156,3 +156,9 @@ feishu_obj: THaBd1ahRowfMex56mBcKU9Anwh
 ## 2026-12-15 GitHub 首页使用说明
 
 > github中的首页，需要分类介绍，app怎么用，cli怎么用，plugin怎么用，
+
+## 2026-12-17 双工会话与配套升级
+
+> agentcpm的session里，加入了全双工相关的session管理，拉取最新的包，并且参考它，判断你做的，和他做的区别是什么
+
+> 修正这些问题；配套升级也记录一下，下午我来使用dgx spark和open ai 模型分别测试

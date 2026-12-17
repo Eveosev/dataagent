@@ -27,6 +27,12 @@ macOS 可直接双击 DataAgent.command。应用会先自检，再选择空闲�
 
 其他语音服务可选择 AgentCPM O5 自定义接口（`wss://host/agentcpm`）、MiniCPM-o OpenBMB Realtime（`wss://host/v1/realtime?mode=audio`）、原生 Demo（`wss://host/ws/duplex`）或 vLLM-Omni Duplex（`wss://host/v1/realtime?duplex=1`）。O5 只在网关支持 `checkpoint_profile_id` 时勾选「用模型 ID 选择 O5 网关配置」。DGX Spark 预设仅用于本机 SSH 隧道。
 
+### 插话和重连
+
+1. 通话意外中断后，点「重新连接语音」，重新确认麦克风授权。当前工作台的分析与预览会保留，旧语音和旧工具请求不会重放。重新启动应用后从已保存的分析继续。
+2. 在「追踪记录 → 回答编号」区分同一次分析中的不同连接，例如 `M1 · V1` 和 `M2 · V1`。选择事件查看「上下文管理器」和「执行详情」。
+3. 收到音频、播放开始、播放完成或停止分开记录。插话时先看停止下发和本机已播时长。只有模型服务返回取消确认时，追踪里才会出现该确认。
+
 ### 自部署 MiniCPM-o 4.5
 
 1. 保持 SSH 隧道连接。检查 `http://127.0.0.1:8045/health`，模型就绪且没有其他通话时再使用。服务仅供一通，最长 10 分钟。
