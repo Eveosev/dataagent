@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export PYTHONDONTWRITEBYTECODE=1 GIT_OPTIONAL_LOCKS=0
+if [ ! -f ../bin/mint-host ] && [ ! -x "${DATAAGENT_MINT_HOST:-${MINT_HOME:-$HOME/.mint}/cores/0.1.84-std/bin/mint-host}" ]; then
+  cpmos runtime install std@0.1.84
+fi
+if ! ../.venv/bin/python -B -c 'import fastapi,uvicorn,openpyxl,websockets,dataagent_data' 2>/dev/null; then
+  (cd .. && uv sync --locked --inexact --python 3.12)
+fi
+(cd .. && .venv/bin/python -B - <<'PY'
+import sys
+from importlib.metadata import version,PackageNotFoundError
+sys.path.insert(0,'tools')
+from components import LOCK,fde_wheel,install_wheel
+try:
+    current=version("fde-harness")
+except PackageNotFoundError:
+    current=None
+if current!=LOCK['fde']['version']:
+    wheel=fde_wheel(required=False)
+    if wheel:
+        install_wheel(sys.executable,wheel)
+    else:
+        print("缺少锁定的 FDE Harness。请指定 DATAAGENT_FDE_WHEEL 后重启以启用探查。",file=sys.stderr)
+PY
+)
+if [ ! -x node_modules/.bin/electron ] || [ ! -x node_modules/.bin/esbuild ] || [ ! -d node_modules/markdown-to-jsx ]; then
+  npm ci --no-audit --no-fund
+fi
+npm run build
+if [ "${1:-}" = --web ]; then
+  shift
+  cd ..
+  exec .venv/bin/python -B -m workbench "$@"
+fi
+if [ "${1:-}" = --orca ] && [ "$(uname -s)" = Darwin ]; then
+  mkdir -p build
+  xcrun swiftc -D DATAAGENT_DEVELOPMENT "$PWD/scripts/OrcaLauncher.swift" -o build/DataAgentDev
+  exec ./build/DataAgentDev
+fi
+if [ "${1:-}" = --legacy ]; then shift; fi
+exec node_modules/.bin/electron . "$@"

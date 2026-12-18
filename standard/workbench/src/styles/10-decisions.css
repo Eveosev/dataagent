@@ -1,0 +1,212 @@
+.asset-node.incoming-node {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  color: var(--fg);
+}
+.incoming-node .node-top,
+.incoming-node .node-sub {
+  width: 100%;
+  display: flex;
+}
+.incoming-node .node-sub {
+  flex-direction: column;
+}
+.incoming-node .node-sub small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--amber);
+}
+.incoming-node.reading .node-sub small {
+  color: var(--sub);
+}
+.incoming-node.failed .node-sub small {
+  color: var(--bad);
+}
+.incoming-node .node-top b {
+  font-weight: 550;
+  min-width: 0;
+}
+.incoming-node:not(.reading) {
+  border-color: #62503b;
+}
+.incoming-node:focus-visible,
+.incoming-node:hover {
+  border-color: var(--blue);
+}
+.decision-actions,
+.reading-pair,
+.reading-basis,
+.reading-definition > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reading-pair {
+  margin: 16px 0 18px;
+  padding: 3px 0 3px 10px;
+  border-left: 2px solid #536980;
+  gap: 16px;
+  color: #849aaf;
+  flex-wrap: wrap;
+}
+.reading-pair button {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  gap: 4px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.reading-pair button:hover {
+  background: var(--hover);
+}
+.reading-pair button span,
+.reading-pair small {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #a6b4c4;
+  font-weight: 400;
+}
+.reading-pair button b {
+  font-size: 17px;
+  line-height: 1.45;
+  color: var(--fg);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.decision-actions,
+.reading-basis {
+  flex-wrap: wrap;
+}
+.decision-actions button {
+  border: 1px solid #425266;
+  border-radius: 7px;
+  padding: 7px 14px;
+  background: #26313f;
+  line-height: 1.5;
+  color: #d3e4f7;
+  font-size: 13px;
+  transition: background 120ms ease;
+}
+.decision-actions .skip {
+  border-color: transparent;
+  background: transparent;
+  color: #b0bcc9;
+}
+.decision-actions button:hover:enabled {
+  background: #304256;
+  border-color: #769bc4;
+  color: #f3f7fc;
+}
+.response .rule-tip,
+.reading-basis {
+  font-size: 12px;
+  line-height: 1.65;
+  color: #a0adbd;
+  margin: 12px 0;
+}
+.reading-basis > button,
+.reading-basis summary {
+  color: var(--blue);
+}
+.reading-basis details[open] {
+  flex-basis: 100%;
+}
+.reading-formula {
+  border-left: 2px solid #597493;
+  line-height: 1.6;
+  margin-top: 12px;
+  padding: 2px 12px;
+  font-variant-numeric: tabular-nums;
+  color: #c9d6e6;
+}
+.reading-rules {
+  padding: 14px 0 9px;
+  border-top: 1px solid var(--soft-line);
+  margin-top: 16px;
+}
+.reading-rules h4 {
+  font-size: 13px;
+  color: var(--fg);
+  font-weight: 550;
+  margin-bottom: 7px;
+}
+.reading-definition > div:first-child {
+  font-size: 12px;
+  color: var(--sub);
+  flex-wrap: wrap;
+}
+.reading-definition b {
+  font-size: 12px;
+  color: var(--text);
+  margin-right: auto;
+  font-weight: 500;
+  min-width: 0;
+}
+.reading-definition p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--sub);
+  margin: 7px 0;
+}
+.reading-definition .decision-actions button {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+.recovery-turn {
+  margin-top: 22px;
+}
+.recovery .response + .response {
+  margin-top: 6px;
+}
+.recovery .decision-actions {
+  margin-top: 15px;
+}
+.recovery-file {
+  color: var(--sub);
+  min-width: 0;
+  font-size: 12px;
+  padding-inline: 5px;
+}
+.recovery-file ~ button {
+  flex: none;
+}
+@container conversation (width<500px) {
+  .reading-pair {
+    gap: 5px;
+    padding-left: 4px;
+  }
+  .reading-pair button {
+    padding: 3px;
+    max-width: 43%;
+  }
+  .reading-pair button b {
+    font-size: 15px;
+  }
+  .decision-actions button {
+    min-height: 38px;
+    padding: 7px 10px;
+  }
+}
+.date-examples {
+  display: grid;
+  gap: 3px;
+  margin: 12px 0 15px;
+  padding: 2px 0 2px 13px;
+  border-left: 2px solid #536980;
+  color: #b6c4d4;
+  font-size: 12px;
+}
+.reading-question .decision-actions {
+  max-height: 160px;
+  overflow: auto;
+}
+.reading-question .decision-actions button {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

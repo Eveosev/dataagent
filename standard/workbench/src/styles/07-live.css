@@ -1,0 +1,572 @@
+.sky-setup {
+  padding: 18px 22px 16px;
+  display: flex;
+  gap: 14px;
+  flex-direction: column;
+}
+.setup-label,
+.setup-note,
+.privacy-note,
+.sky-key,
+.sky-heading,
+.sky-heading > b,
+.sky-notice,
+.duet-labels strong,
+.duet-copy > div,
+.job-line,
+.job-line button,
+.job-link > span:last-child,
+.sky-controls,
+.sky-controls button,
+.sky-heading button,
+.echo-confirm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.setup-label span {
+  font-size: 12px;
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-choices {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
+}
+.source-choices button {
+  background: #ffffff04;
+  color: var(--sub);
+  border: 1px solid var(--line);
+  padding: 14px 0;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.source-choices button:hover {
+  background: var(--hover);
+}
+.source-choices button[aria-pressed='true'] {
+  color: var(--sky);
+  border-color: #529d92;
+  background: #72cfbd12;
+}
+.source-preview {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  min-height: 104px;
+  background: #10161d;
+  border: 1px solid #2e343c;
+  border-radius: 10px;
+  padding: 12px;
+}
+.source-preview > canvas,
+.source-preview > div {
+  width: 34%;
+  flex: none;
+  background: #1d262e;
+  color: #7b8f9e;
+  border-radius: 6px;
+  aspect-ratio: 16/9;
+  display: grid;
+  place-items: center;
+}
+.source-preview p,
+.privacy-note,
+.end-notice {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.68;
+}
+.source-preview b {
+  font-size: 13.5px;
+}
+.source-preview p {
+  margin-top: 5px;
+}
+.setup-note {
+  background: #ffffff06;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 10px 12px;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--sub);
+}
+.setup-note button {
+  display: flex;
+  align-items: center;
+  flex: none;
+  color: var(--blue);
+}
+.privacy-note {
+  align-items: flex-start;
+  font-size: 12.5px;
+}
+.privacy-note svg {
+  margin-top: 3px;
+  flex: none;
+  color: var(--green);
+}
+.end-notice {
+  padding: 0 22px 18px;
+}
+.dialog-foot .prompt-choice {
+  background: #245f56;
+  color: #d5fff7;
+}
+.sky-key {
+  color: var(--sky);
+  margin: 0 0 18px;
+}
+.sky-preview .question {
+  margin: 0 0 12px;
+  justify-content: flex-start;
+}
+.sky-preview .question > div {
+  max-width: 100%;
+  padding: 7px 10px;
+}
+.sky-preview .response h3 {
+  font-size: 14px;
+  margin: 7px 0;
+}
+.sky-preview .response p {
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.sky-preview .single-number {
+  font-size: 28px;
+}
+.sky-preview .detail-actions {
+  margin: 16px 0 10px;
+}
+.sky-preview > .muted {
+  font-size: 12px;
+  line-height: 1.72;
+}
+.sky-preview .bars button {
+  grid-template-columns: minmax(35px, 30%) 1fr minmax(30px, auto);
+  gap: 6px;
+}
+.live-chat .dock {
+  max-height: 78%;
+  padding-bottom: 17px;
+}
+.live-chat .composer .prompt-input {
+  min-height: 50px;
+  max-height: 105px;
+}
+.live-chat .composer-frame {
+  margin-top: 7px;
+}
+.job-line {
+  font-size: 12px;
+  font-weight: 500;
+  gap: 7px;
+  padding: 5px 5px 7px 8px;
+  min-height: 36px;
+  color: var(--text);
+  flex: none;
+}
+.job-line > svg {
+  color: var(--sky);
+  flex: none;
+}
+.job-link {
+  min-width: 0;
+  overflow: hidden;
+  flex: 0 1 auto;
+}
+.job-link > span:last-child {
+  color: var(--blue);
+  flex: none;
+  gap: 1px;
+}
+.job-line .job-adopt,
+.adopted-line button,
+.job-line .danger {
+  color: var(--green);
+  background: #45886e32;
+  border-radius: 6px;
+  padding: 5px 8px;
+  gap: 4px;
+  flex: none;
+}
+.job-line .danger {
+  color: var(--bad);
+  background: #f49d9912;
+}
+.job-line button:hover {
+  filter: brightness(1.25);
+}
+.live-dock {
+  font-size: 12.5px;
+  border: 1px solid #3b4651;
+  background: #20262f;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+  color: var(--fg);
+  padding: 8px 13px 10px;
+  position: relative;
+}
+.live-dock.live-text {
+  padding: 7px 11px;
+}
+.sky-heading {
+  gap: 7px;
+  min-height: 27px;
+}
+.sky-heading > b {
+  font-size: 13px;
+  gap: 6px;
+}
+.sky-heading > b svg {
+  color: var(--sky);
+}
+.sky-heading time {
+  font-variant-numeric: tabular-nums;
+  color: #a7b5c5;
+  font-size: 12px;
+}
+.sky-heading > i {
+  height: 12px;
+  width: 1px;
+  background: var(--edge);
+  margin-inline: 2px;
+}
+.sky-heading .source-btn {
+  color: #b8c3ce;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  gap: 4px;
+}
+.sky-heading .source-btn:hover {
+  background: var(--hover);
+}
+.source-btn canvas {
+  border-radius: 3px;
+  width: 33px;
+  height: 19px;
+  background: #0f151a;
+}
+.sky-state {
+  font-size: 12px;
+  color: var(--sky);
+}
+.sky-state:before {
+  display: inline-block;
+  content: '';
+  position: relative;
+  top: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 5px;
+  margin-right: 6px;
+  background: currentColor;
+}
+.share-summary {
+  font-size: 11.5px;
+  color: var(--sub);
+}
+.duet {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 34%) minmax(85px, 1fr);
+  align-items: center;
+  column-gap: 14px;
+  padding: 2px 0 5px;
+  margin-top: 2px;
+}
+.duet-labels,
+.duet-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.duet-labels strong,
+.duet-copy > div {
+  height: 40px;
+}
+.duet-labels strong {
+  font-weight: 600;
+  font-size: 12px;
+  color: #c5b2ed;
+}
+.duet-labels strong + strong {
+  color: var(--sky);
+}
+.wave-field {
+  position: relative;
+  height: 88px;
+  touch-action: none;
+}
+.wave-field svg {
+  width: 100%;
+  height: 100%;
+}
+.wave-field.wave-seek > svg {
+  cursor: pointer;
+}
+.track-marker {
+  position: absolute;
+  top: 5px;
+  width: 1px;
+  height: 78px;
+  background: #dfb770aa;
+  pointer-events: none;
+}
+.track-marker:before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 100%;
+  background: #f7c57d;
+}
+button.latest-marker {
+  position: absolute;
+  transform: translateX(-50%);
+  top: 34px;
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  background: #392f23;
+  border: 1px solid #735636;
+  color: #efc285;
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 16px;
+  opacity: 1;
+}
+button.latest-marker svg {
+  width: 9px;
+}
+.duet-copy {
+  font-size: 12.5px;
+  color: #d4dce5;
+}
+.duet-copy small {
+  font-size: 10.5px;
+  color: var(--quiet);
+  white-space: nowrap;
+  flex: none;
+}
+.duet-copy small.warning {
+  color: var(--amber);
+}
+.sky-controls {
+  border-top: 1px solid #303844;
+  gap: 6px;
+  padding-top: 8px;
+}
+.sky-controls > .icon-btn {
+  width: 28px;
+  height: 29px;
+}
+.sky-controls .icon-btn.selected {
+  color: var(--sky);
+  background: #73d5c01a;
+}
+.sky-controls .speech-stop,
+.call-end {
+  background: #343d49;
+  color: #cbd7e5;
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+  font-weight: 500;
+  gap: 5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.sky-controls .speech-stop:not([disabled]):hover {
+  background: #424f5e;
+}
+.sky-controls .speech-stop:disabled {
+  background: transparent;
+  opacity: 0.5;
+}
+.call-end {
+  color: #f7babb;
+  background: #58373e;
+}
+.call-end:hover {
+  background: #71424b;
+}
+.sky-notice,
+.echo-confirm {
+  color: var(--amber);
+  font-size: 12px;
+  justify-content: space-between;
+  line-height: 1.55;
+  padding: 2px 0;
+}
+.sky-notice button,
+.echo-confirm button {
+  flex: none;
+}
+@container conversation (max-width:610px) {
+  .duet {
+    gap: 9px;
+    grid-template-columns: auto minmax(92px, 32%) minmax(55px, 1fr);
+  }
+  .duet-copy small,
+  .sky-state:before {
+    display: none;
+  }
+  .sky-controls {
+    gap: 2px;
+  }
+  .live-dock {
+    padding: 7px 9px;
+  }
+  .sky-controls .speech-stop,
+  .call-end {
+    padding: 5px 7px;
+  }
+  .sky-heading {
+    gap: 4px;
+  }
+}
+@container conversation (max-width:448px) {
+  .sky-heading .sky-state,
+  .sky-heading .source-btn canvas,
+  .sky-heading i {
+    display: none;
+  }
+  .duet {
+    grid-template-columns: 58px 1fr;
+    column-gap: 8px;
+    row-gap: 0;
+  }
+  .duet-copy {
+    grid-column: 1/-1;
+    gap: 1px;
+    padding-bottom: 4px;
+  }
+  .duet-copy > div {
+    height: 21px;
+    font-size: 11.5px;
+  }
+  .duet-copy > div:before {
+    content: '';
+    height: 5px;
+    width: 5px;
+    border-radius: 100%;
+    background: var(--lilac);
+  }
+  .duet-copy > div + div:before {
+    background: var(--sky);
+  }
+  .sky-controls .speech-stop svg {
+    display: none;
+  }
+  .sky-controls > .icon-btn {
+    width: 24px;
+    min-width: 24px;
+  }
+  .sky-controls .speech-stop {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+  .sky-controls {
+    gap: 1px;
+  }
+  .sky-heading time,
+  .sky-heading .source-btn,
+  .sky-heading > b {
+    font-size: 11.5px;
+  }
+  .sky-heading .source-btn {
+    white-space: nowrap;
+  }
+}
+@media (max-height: 670px) {
+  .live-chat .dock {
+    padding-bottom: 5px;
+  }
+  .duet-copy > div {
+    height: 26px;
+  }
+  .live-chat .composer .prompt-input {
+    min-height: 33px;
+    max-height: 65px;
+    padding-block: 6px;
+  }
+  .share-summary {
+    display: none;
+  }
+}
+@media (max-width: 510px) {
+  .sky-setup {
+    padding: 12px 15px;
+  }
+  .source-choices {
+    gap: 4px;
+  }
+  .source-choices button {
+    padding: 10px 0;
+    font-size: 11px;
+  }
+  .source-preview {
+    padding: 9px;
+    gap: 10px;
+  }
+  .source-preview > canvas,
+  .source-preview > div {
+    width: 30%;
+  }
+}
+
+.seek-history,
+.seek-history button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.seek-history {
+  padding: 3px 2px 10px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+.seek-history input {
+  min-width: 30px;
+  flex: 1;
+  accent-color: var(--sky);
+  cursor: pointer;
+}
+.seek-history button {
+  padding: 3px 0 3px 6px;
+  color: var(--sky);
+}
+@container conversation (max-width:470px) {
+  .sky-controls {
+    gap: 3px;
+  }
+  .sky-controls .icon-btn {
+    width: 24px;
+    min-width: 21px;
+  }
+  .sky-controls .speech-stop,
+  .sky-controls .call-end {
+    padding-inline: 5px;
+    font-size: 11.5px;
+  }
+}

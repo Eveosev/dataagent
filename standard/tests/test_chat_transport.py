@@ -8,7 +8,7 @@ from threading import Event, Thread
 import pytest
 
 from dataagent_standard import chat_transport
-from dataagent_standard.chat_transport import chat, chat_probe
+from dataagent_standard.chat_transport import chat, chat_probe, stream_chat
 from dataagent_standard.model_settings import Connection
 from dataagent_standard.planner import Clarify
 
@@ -325,3 +325,155 @@ def test_chunked_sse_multibyte_boundaries_and_multiline_data(provider):
 
     replies.append(send_chunks)
     assert chat(connection, MESSAGES) == "营业额"
+
+
+def response_completed(text):
+    message = {
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "output_text", "text": text}],
+    }
+    return {"status": "completed", "output": [message]}
+
+
+def data(event):
+    return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+
+@pytest.mark.parametrize("responses", [False, True])
+def test_stream_chat_yields_before_completion_and_preserves_spacing(provider, responses):
+    connection, replies, calls = provider
+    release = Event()
+    if responses:
+        connection = connection.model_copy(update={"base_url": connection.base_url + "/responses"})
+        first = data({"type": "response.reasoning_text.delta", "delta": "internal"})
+        first += data({"type": "response.output_text.delta", "delta": " 早"})
+        last = data({"type": "response.output_text.delta", "delta": "\n安"})
+        last += data({"type": "response.completed", "response": response_completed(" 早\n安!")})
+    else:
+        first = data({"choices": [{"delta": {"reasoning_content": "internal"}}]})
+        first += data({"choices": [{"delta": {"content": " 早"}}]})
+        last = data({"choices": [{"delta": {"content": "\n安"}}]})
+        last += data({"choices": [{"delta": {"content": "!"}, "finish_reason": "stop"}]})
+        last += "data: [DONE]\n\n"
+
+    def delayed(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", SSE)
+        handler.end_headers()
+        handler.wfile.write(first.encode())
+        assert release.wait(3)
+        handler.wfile.write(last.encode())
+
+    replies.append(delayed)
+    answer = stream_chat(connection, MESSAGES)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert pool.submit(next, answer).result(timeout=1) == " 早"
+        finally:
+            release.set()
+    assert list(answer) == ["\n安", "!"]
+    assert len(calls) == 1 and calls[0][2]["stream"] is True
+    if responses:
+        assert calls[0][2]["store"] is False
+
+
+@pytest.mark.parametrize("responses", [False, True])
+def test_stream_chat_explicit_rejection_retries_as_json_once(provider, responses):
+    connection, replies, calls = provider
+    body = ANSWER
+    if responses:
+        connection = connection.model_copy(update={"base_url": connection.base_url + "/responses"})
+        body = json.dumps(response_completed("回答"))
+    replies.extend([(422, "streaming unsupported"), (200, body)])
+    assert list(stream_chat(connection, MESSAGES)) == ["回答"]
+    assert [payload["stream"] for _, _, payload in calls] == [True, False]
+
+
+def test_stream_chat_cancel_interrupts_stalled_body_and_closes_socket(provider):
+    connection, replies, calls = provider
+    cancel, closed = Event(), Event()
+
+    def stall(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", SSE)
+        handler.end_headers()
+        handler.wfile.write(data({"choices": [{"delta": {"content": "正在输出"}}]}).encode())
+        handler.connection.settimeout(3)
+        if not handler.connection.recv(1):
+            closed.set()
+
+    replies.append(stall)
+    answer = stream_chat(connection, MESSAGES, cancel=cancel)
+    assert next(answer) == "正在输出"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        blocked = pool.submit(next, answer)
+        cancel.set()
+        with pytest.raises(Clarify, match="停止"):
+            blocked.result(timeout=1)
+    assert closed.wait(1)
+    assert len(calls) == 1
+
+
+def test_stream_chat_cancel_during_connect_does_not_send_when_socket_becomes_ready(
+    provider, monkeypatch
+):
+    connection, _, calls = provider
+    started, cancel, release, closed = Event(), Event(), Event(), Event()
+
+    class DelayedConnection(chat_transport.HTTPConnection):
+        def connect(self):
+            started.set()
+            assert release.wait(3)
+            super().connect()
+
+        def close(self):
+            if self.sock:
+                closed.set()
+            super().close()
+
+    monkeypatch.setattr(chat_transport, "HTTPConnection", DelayedConnection)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(next, stream_chat(connection, MESSAGES, cancel=cancel))
+        try:
+            assert started.wait(1)
+            cancel.set()
+            with pytest.raises(Clarify, match="停止"):
+                future.result(timeout=1)
+        finally:
+            release.set()
+    assert closed.wait(1) and not calls
+
+
+@pytest.mark.parametrize("responses", [False, True])
+def test_stream_chat_partial_failure_is_not_final_or_replayed(provider, responses):
+    connection, replies, calls = provider
+    if responses:
+        connection = connection.model_copy(update={"base_url": connection.base_url + "/responses"})
+        body = data({"type": "response.output_text.delta", "delta": "片段"})
+        body += data({"type": "response.completed", "response": response_completed("冲突")})
+    else:
+        body = data({"choices": [{"delta": {"content": "片段"}}]})
+        body += data({"error": {"message": KEY}})
+    replies.append((200, body, SSE))
+    answer = stream_chat(connection, MESSAGES)
+    assert next(answer) == "片段"
+    with pytest.raises(Clarify) as error:
+        next(answer)
+    assert KEY not in str(error.value)
+    assert len(calls) == 1
+
+
+def test_stream_chat_bounds_before_publishing_and_sanitizes_http_errors(provider, monkeypatch):
+    connection, replies, calls = provider
+    monkeypatch.setattr(chat_transport, "_MAX_TEXT", 2)
+    body = data({"choices": [{"delta": {"content": "回答"}}]})
+    body += data({"choices": [{"delta": {"content": "超限"}, "finish_reason": "stop"}]})
+    replies.extend([(200, body, SSE), (401, KEY)])
+    answer = stream_chat(connection, MESSAGES)
+    assert next(answer) == "回答"
+    with pytest.raises(Clarify):
+        next(answer)
+    with pytest.raises(Clarify, match="401") as error:
+        list(stream_chat(connection, MESSAGES))
+    assert KEY not in str(error.value) and len(calls) == 2

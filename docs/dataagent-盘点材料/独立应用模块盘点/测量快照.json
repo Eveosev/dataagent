@@ -1,0 +1,389 @@
+{
+  "units": "磁盘与表观大小均为 KiB，disk 为 du -sk，file 为 du -skA。nested 包含在 parts 内。",
+  "measure": {
+    "t": "2026-12-18T15:14:10",
+    "apps": {
+      "集成样包": {
+        "disk": 744528,
+        "file": 726941
+      },
+      "独立工作区": {
+        "disk": 524996,
+        "file": 518913
+      },
+      "外部启动器": {
+        "disk": 224960,
+        "file": 219478
+      },
+      "Orca": {
+        "disk": 702904,
+        "file": 692144
+      }
+    },
+    "parts": {
+      "Electron 框架及辅助进程": 258804,
+      "数据服务": 224176,
+      "完整前端资源": 108040,
+      "多平台文本检索": 30064,
+      "浏览器自动化程序": 19620,
+      "移动网页版": 11124,
+      "新手引导": 9560,
+      "桌面运行依赖": 24412,
+      "应用代码归档": 28456,
+      "其余": 30272
+    },
+    "service": {
+      "Python": 49068,
+      "Python 第三方包": 93264,
+      "mint-host": 55360,
+      "cpmrt": 24408,
+      "其余": 2076
+    },
+    "nested": {
+      "macOS arm64 rg": 4424,
+      "tree-sitter wasm": 20264,
+      "FDE Python package": 516,
+      "libpython": 17636
+    }
+  },
+  "versions": {
+    "Orca_309": "6c21a7f1b26fa222553c9dbaffd73342982b6369",
+    "Orca_312": "9e391d93703592dabfb638e4a057bd48c2c52d3e",
+    "DataAgent_base": "9ddb0a739e263ae8c75956fa6f4b975878641ce1",
+    "agent-kernel": "95d12ed841d775f1d29a96e273ba3c0a3b7638c7"
+  },
+  "notes": "按原始提交对本地静态 import/export 去重递归，含自身。未做 tree shaking。外部模块按导入字符串去重，目录名计数可重叠。",
+  "columns": [
+    "文件",
+    "直接内部导入数",
+    "本地可达文件数",
+    "外部模块标识数",
+    "含terminal目录",
+    "含browser目录",
+    "含git目录",
+    "含store目录",
+    "原始路径"
+  ],
+  "graph": [
+    [
+      "NativeChatView.tsx",
+      8,
+      5990,
+      59,
+      128,
+      119,
+      42,
+      838,
+      "src/renderer/src/components/native-chat/NativeChatView.tsx"
+    ],
+    [
+      "NativeChatMessageList.tsx",
+      43,
+      4700,
+      44,
+      76,
+      115,
+      34,
+      829,
+      "src/renderer/src/components/native-chat/NativeChatMessageList.tsx"
+    ],
+    [
+      "NativeChatComposerPane.tsx",
+      30,
+      4245,
+      43,
+      88,
+      110,
+      41,
+      832,
+      "src/renderer/src/components/native-chat/composer/NativeChatComposerPane.tsx"
+    ],
+    [
+      "NativeChatPromptEditor.tsx",
+      20,
+      3628,
+      36,
+      73,
+      110,
+      33,
+      828,
+      "src/renderer/src/components/native-chat/composer/editor/NativeChatPromptEditor.tsx"
+    ],
+    [
+      "native-chat-prompt-document.ts",
+      9,
+      3573,
+      25,
+      73,
+      110,
+      33,
+      828,
+      "src/renderer/src/components/native-chat/composer/editor/native-chat-prompt-document.ts"
+    ],
+    [
+      "use-structured-agent-session.ts",
+      28,
+      3759,
+      27,
+      73,
+      110,
+      33,
+      828,
+      "src/renderer/src/components/native-chat/session/structured/use-structured-agent-session.ts"
+    ],
+    [
+      "WorktreeList.tsx",
+      41,
+      4202,
+      22,
+      66,
+      115,
+      33,
+      833,
+      "src/renderer/src/components/sidebar/worktree-list/listing/WorktreeList.tsx"
+    ],
+    [
+      "TabBar.tsx",
+      18,
+      3833,
+      20,
+      74,
+      107,
+      35,
+      838,
+      "src/renderer/src/components/tab-bar/TabBar.tsx"
+    ],
+    [
+      "WindowedTabStrip.tsx",
+      3,
+      17,
+      2,
+      0,
+      1,
+      0,
+      2,
+      "src/renderer/src/components/tab-bar/strip/WindowedTabStrip.tsx"
+    ],
+    [
+      "TabGroupPanel.tsx",
+      21,
+      4220,
+      29,
+      95,
+      134,
+      37,
+      844,
+      "src/renderer/src/components/tab-group/TabGroupPanel.tsx"
+    ],
+    [
+      "TabGroupSplitLayout.tsx",
+      5,
+      4239,
+      29,
+      95,
+      134,
+      37,
+      844,
+      "src/renderer/src/components/tab-group/TabGroupSplitLayout.tsx"
+    ],
+    [
+      "SidebarSectionHeader.tsx",
+      3,
+      10,
+      10,
+      0,
+      0,
+      0,
+      0,
+      "src/renderer/src/components/sidebar/SidebarSectionHeader.tsx"
+    ],
+    [
+      "structured-agent-session-call.ts",
+      10,
+      142,
+      4,
+      5,
+      1,
+      0,
+      1,
+      "src/renderer/src/runtime/native-chat/requests/structured-agent-session-call.ts"
+    ],
+    [
+      "journal-database.ts",
+      10,
+      204,
+      6,
+      1,
+      0,
+      0,
+      0,
+      "src/main/native-chat/agent-session-journal/database/journal-database.ts"
+    ],
+    [
+      "agent-session-wire.ts",
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      "src/shared/agent-session/agent-session-wire.ts"
+    ]
+  ],
+  "failed": [],
+  "unresolved": [
+    "src/renderer/src/i18n/i18n.ts => ./locales/de.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/es.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/fr.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/ja.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/ko.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/pt.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/ru.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/tr.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/zh.json?url",
+    "src/renderer/src/i18n/i18n.ts => ./locales/zh-Hant.json?url",
+    "src/renderer/src/components/status-bar/accounts/provider-icons.tsx => ../../../../../../resources/minimax-icon.svg?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/qoder.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/mimo-code.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/minimax-code.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/ante.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/trae.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/prime-agent.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/gemini.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/antigravity.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/goose.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/amp.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/kiro.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/crush.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/aug.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/autohand.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/cline.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/freebuff.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/codebuff.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/command-code.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/continue.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/cursor.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/kimi.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/mistral-vibe.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/qwen-code.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/rovo.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/hermes.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/devin.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/muse.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/zcode.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/openclaw.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/dsh.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/reasonix.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/jcode.png?url",
+    "src/renderer/src/components/agent/icons/agent-favicon-assets.ts => ../../../../../shared/agent-icons/codebuddy.png?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/A1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/B1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/D1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/E1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/F1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/G1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/H1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/H2.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/I1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/J1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/K2.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/L2.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/M1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/N1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/O1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/P3.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/Q1.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/R3.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/S2.svg?url",
+    "src/renderer/src/components/bots/bot-mascots.ts => ../../../../shared/bot-mascots/T1.svg?url",
+    "src/renderer/src/lib/agent-catalog/agent-catalog-entries-primary.ts => ../../../../../resources/openclaude-logo.png?url",
+    "src/renderer/src/components/terminal/shells/ShellIcon.tsx => ../../../../../../resources/gwindows_logo.svg?url"
+  ],
+  "stream": {
+    "excludingZod": 242556,
+    "includingZodCjs": 337309,
+    "external": [
+      "zod"
+    ],
+    "stages": [
+      {
+        "seq": 1,
+        "text": "你",
+        "seen": [
+          "你"
+        ]
+      },
+      {
+        "seq": 2,
+        "text": "你好",
+        "seen": [
+          "你好"
+        ]
+      },
+      {
+        "seq": 2,
+        "text": "你好",
+        "seen": [
+          "你好"
+        ]
+      },
+      {
+        "seq": 1,
+        "text": "你",
+        "seen": [
+          "你好"
+        ]
+      },
+      {
+        "seq": 3,
+        "text": "",
+        "seen": []
+      }
+    ]
+  },
+  "sha256": {
+    "W/src/shell/Sidebar.jsx": "7a1cf883a163bd63dc1dafda7f03779cbcbc18c66080516acff23e3c9e93444a",
+    "W/src/shell/Panes.jsx": "2a6a97decd05adb96e277b509c42d9b7ebfa03796e5bc8e3d1af46a6271d4cb3",
+    "W/src/store.js": "99aa5e0da70b841386d1ab26f1dc9ee45461f08d045e8909a835f03acda7ee61",
+    "W/scripts/orca-host.mjs": "538d96178a889e1fdc72d9c5d4a28b6f7a8a30773c692e5fab7a0696f67164d9",
+    "W/scripts/build.mjs": "dacdb2aa2c3e44414f5a9226a0cf9d86596f1ddbcc5d8a04ad2d0e73b79a9811",
+    "W/src/views/Composer.jsx": "104c73aa3469568e2820d82cbe749b7ee605af92b1f44dddfe91ddf77714ff01",
+    "W/src/host/drafts.js": "b000fc5146dfcb89aa4e7a537d932ff05f3395ced6e05d92fe3b8b68bc346001",
+    "W/src/host/mentions.jsx": "62cf2e4a7da7c14bae15907c3fece01bf4a7e6aaf71f388b8cc0c050c855b3d5",
+    "D/renderer/use-project-references.ts": "e84b93630a496aa7b6dcc1ac86aebe7d11af87f900f537219c943ac610f54bcc",
+    "D/renderer/references.ts": "56f67f4f09e750b429e36e71a8350dc09ead1e720fd3ca8446b50855a7983542",
+    "W/server/orca_host.py": "a1f742de7b08d6b830c628f63319db47f4c3f791ee0dcab3a33c594dd5661f08",
+    "D/renderer/ProjectEntry.tsx": "b0f9462df89e7a28b28c16b8ed8caa765bce59b052dc0159146b53ae3ac4d506",
+    "D/renderer/DataEditor.tsx": "d47b0b7c6385dcfa1f1b740a287585d60ac3c4aedffefc061c11e80051817010",
+    "D/main/project.ts": "45bb7e518776df38b06582f0e8333e562a8fa130752c40ecd36aacd07a7de443",
+    "D/main/service.ts": "7268bb8513968d476efd63f3510a8509d568dfab837006fd54f4101d561f6800",
+    "D/service/orca_panel.py": "597d23304139215c55bf988110e9574d77500d5fee1972f913f89130121f4528",
+    "W/server/api.py": "347766c37048f27de5e05af204c7cd34516393109846342263a70104d0e1699b",
+    "W/server/service.py": "dca04384fb5efd7ae976d890dd6dd160d9c7b889a928fb9e5696edcd16c462a1",
+    "S/dataagent_standard/chat_transport.py": "3542bfd285719f37cbb059e41a48702369aa922af47d5056f9925163259eecdd",
+    "O/src/shared/agent-session/agent-session-wire.ts": "82c9e4d7dc196822a95ee67d9f59e4ed73fe93d42bca5dd792e83c0705cdb9cf",
+    "O/src/shared/agent-session/view/live-read/structured-agent-session-reducer.ts": "8d87fef0b326f6ec32c67abe344cb7c101e13db0f66ab2f2817393be49d3ba8e",
+    "O/src/shared/agent-session/view/structured-agent-session-message-projection.ts": "f97b1a77c66ccb0df03b1ee49ff87e2472034d6d8fdffb80e48189d8618165f3",
+    "O/src/main/native-chat/agent-session-journal/writing/journal-prompt-mutation.ts": "0e0531a23ef356f548ea7564992dee7a5f0c080b123c1da9cc2e4e15a638fcdf",
+    "O/src/main/native-chat/agent-session-journal/submissions/journal-pending-submission-recovery.ts": "674fe493c82cf7542a1564cd9c734e91f70e3db13e3781abcce09202850078f2",
+    "O/src/main/native-chat/agent-session-journal/database/journal-database.ts": "842143179b792bf8a4ee3619d6fd024fbb3870b4ed791da4f8bdeb1a14208975",
+    "W/server/adaptive.py": "fd299aaa29b1e8ee781df93950da0452944312fe850325e9fa13fcdfdbaf138d",
+    "W/server/discovery.py": "339865fa3f5d7bb2776104e8c7ac64baf1c1f91a0c623d99786cec83bfac038d",
+    "W/server/project_tools.py": "6e6a8eb0052ad42a986ffcf2a86df1bce7c94d3ed46615407015d0c7defc0004",
+    "W/server/relations.py": "205586610d7a167ca2adeb3ccb0e40bc1898cda9a40d88a4b60a2d702370265a",
+    "W/server/compute.py": "1d5013abd8a2029dacf6d70522c9190707015a35b356097fab1478c24119bf54",
+    "W/server/store.py": "ea2ce97ac63a7224aaa3bf130be9cb21b70d23d1ba9402e2f0e67068da1347e6",
+    "W/src/live/frames.js": "719802e81cc7fa344acddedd2fa4b01b9b11013aad319239791c4767b25e9dce",
+    "S/dataagent_standard/voice_gateway.py": "54541599a4557093e02b850c0bf3e03917f540cfd72c5e499cab4cb938181879",
+    "D/main/desktop.ts": "ef65d0f1509eebaa579cff753ec85117eb02026098e1bac0033fd5cf0ea67679",
+    "O/config/electron-builder.config.cjs": "4ae4b97de10bbb9e3898d5abd7ac4a386d0f4b1625498d284c77b5188cd405e2",
+    "D/scripts/stage_service.py": "0b280a7feb99b4c8843f053e4f5add279ef6b727159f9602060c1922b462de9a",
+    "W/scripts/mac_app.py": "354a91d37d1f0acb513ca1c7714dac14510876cdfdca521d8c301b549ca121e9",
+    "S/tools/build.py": "e2d2a4750ea7dc2885a5bab3852abb8b119faebb0f8bd45f49e93a796be5e130",
+    "S/dataagent_standard/planner.py": "e8405e391705386c700ae9decee180dd326d33b5727baf7c4aa5e024d9c656f6",
+    "S/components.lock.json": "c5d062905bcf0fde2aa724d29e57abce288d5cc6a0fc2b3ae4d00f3e934a095e",
+    "K/kernel/iface/src/session/mod.rs": "7e208add3fca510e239b9d9b1d571711c75ecbae762fd7087649614544996a86",
+    "K/kernel/iface/src/model_stream.rs": "f0ba37c27b33ac00aef940457042f0bc5fcff694368cd67ca7da9a652c878b93"
+  }
+}

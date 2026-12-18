@@ -1,0 +1,244 @@
+.local-files .selection-head {
+  margin-bottom: 8px;
+}
+.local-files label {
+  min-height: 36px;
+}
+.local-files .ellipsis {
+  min-width: 0;
+  flex: 1;
+}
+.local-files small,
+.local-files label small {
+  color: var(--sub);
+  font-weight: 400;
+  font-size: 12px;
+}
+.local-files .text-btn {
+  margin-top: 9px;
+}
+.import-mode {
+  color: var(--sub);
+  font-size: 12px;
+  margin-right: auto;
+  white-space: nowrap;
+}
+.import-footer {
+  flex-wrap: wrap;
+}
+.import-queue {
+  margin: 3px 3px 12px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--soft-line);
+}
+.job-header,
+.job-main,
+.unlock-file,
+.retry-scope label,
+.import-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.job-header {
+  padding: 5px 7px;
+  justify-content: space-between;
+  color: var(--sub);
+  font-size: 12px;
+}
+.import-job {
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--text);
+  margin: 2px 0;
+}
+.import-job.expanded {
+  background: #141b24;
+}
+.job-main {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 7px;
+  cursor: pointer;
+  border-radius: 6px;
+  color: var(--fg);
+}
+.job-main:hover {
+  background: var(--hover);
+}
+.job-main:disabled {
+  opacity: 1;
+}
+.job-main .ellipsis {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+}
+.job-main svg {
+  color: var(--sub);
+}
+.job-main small {
+  color: var(--amber);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.import-job.reading small {
+  color: var(--sub);
+}
+.import-job.failed .job-main small {
+  color: var(--bad);
+}
+.file-action {
+  font-size: 12.5px;
+  color: #c4cedb;
+  line-height: 1.65;
+  padding: 0 11px 12px 29px;
+  overflow-wrap: anywhere;
+}
+.file-action p {
+  user-select: text;
+}
+.import-links {
+  margin-top: 9px;
+  gap: 6px 14px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.import-links button {
+  color: var(--blue);
+  min-height: 22px;
+}
+.import-job-heading {
+  display: flex;
+  align-items: center;
+}
+.import-job-heading .job-main {
+  flex: 1;
+  min-width: 0;
+}
+.dismiss-import {
+  display: grid;
+  place-items: center;
+  color: var(--sub);
+  border-radius: 4px;
+  width: 22px;
+  height: 22px;
+  margin-right: 5px;
+}
+.dismiss-import:hover,
+.dismiss-import:focus-visible {
+  color: var(--fg);
+  background: var(--hover);
+}
+.import-links button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.import-links button[aria-pressed='true'] {
+  color: var(--fg);
+  box-shadow: inset 0 -1px var(--blue);
+}
+.import-conflict + .import-conflict {
+  margin-top: 10px;
+}
+.import-conflict .import-links {
+  margin-top: 0;
+}
+.sample-approval details {
+  margin: 7px 0 12px;
+  font-size: 12px;
+}
+.sample-approval summary {
+  cursor: pointer;
+  color: var(--sub);
+}
+.sample-approval small {
+  color: var(--sub);
+  font-size: 11.5px;
+  display: block;
+  margin: 8px 0;
+}
+.sample-approval textarea,
+.sample-approval input,
+.unlock-file input {
+  display: block;
+  margin: 6px 0 10px;
+  width: 100%;
+  min-width: 0;
+  color: var(--fg);
+  background: #0c1118;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: 12.5px/1.55 var(--font-sans);
+}
+.sample-approval textarea {
+  font:
+    12px/1.55 ui-monospace,
+    monospace;
+  min-height: 88px;
+  max-height: 210px;
+  resize: vertical;
+}
+.unlock-file {
+  margin-top: 7px;
+  position: relative;
+}
+.unlock-file input {
+  margin: 0;
+  padding-right: 36px;
+  min-height: 35px;
+}
+.unlock-file button {
+  position: absolute;
+  right: 6px;
+  background: #9cbfe4;
+  color: #101723;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.retry-scope {
+  padding-block: 7px;
+}
+.retry-scope label {
+  cursor: pointer;
+  min-height: 25px;
+  min-width: 0;
+}
+.retry-scope label:not(:first-child) {
+  margin-left: 14px;
+}
+.retry-scope input {
+  accent-color: #96bce8;
+  flex: none;
+}
+@media (max-width: 500px) {
+  .import-mode {
+    width: 100%;
+  }
+  .import-footer {
+    padding: 12px 14px;
+  }
+  .import-footer .primary,
+  .import-footer .secondary {
+    font-size: 12px;
+    padding-inline: 9px;
+  }
+  .file-action {
+    padding-left: 11px;
+  }
+  .import-links button {
+    min-height: 28px;
+  }
+}
+
+.local-options {
+  margin: 10px 0;
+  font-size: 12.5px;
+  color: var(--sub);
+}
+.local-options summary {
+  cursor: pointer;
+}

@@ -3,7 +3,9 @@
 import json
 import re
 import socket
-from contextlib import suppress
+import ssl
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from threading import Event, Thread
 from time import monotonic
@@ -34,6 +36,40 @@ def _watch(sock, done, cancel, deadline):
             with suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
             return
+
+
+@contextmanager
+def _connected(conn, cancel, deadline):
+    # Use the watchdog thread for DNS and TLS too. A pending connect cannot always be
+    # interrupted. If it finishes after cancellation it closes without sending a body.
+    ready, done = Event(), Event()
+    failure = None
+
+    def connect_and_watch():
+        nonlocal failure
+        try:
+            conn.connect()
+            sock = conn.sock
+        except Exception as exc:  # noqa: BLE001 - re-raised in the requesting thread.
+            failure = exc
+        ready.set()
+        if done.is_set():
+            conn.close()
+        elif failure is None:
+            _watch(sock, done, cancel, deadline)
+
+    Thread(target=connect_and_watch, daemon=True).start()
+    try:
+        while not ready.wait(0.05):
+            _check(cancel, deadline)
+        _check(cancel, deadline)
+        if failure is not None:
+            raise failure
+        yield
+    finally:
+        done.set()
+        if ready.is_set():
+            conn.close()
 
 
 def _stream_rejected(response, effort):
@@ -148,29 +184,39 @@ def _response_message(result):
     return "".join(parts)
 
 
-def _response_stream(response):
-    # Ignore reasoning and partial deltas, and never run an uncompleted proposal.
+def _response_stream(response, incremental):
+    # The UI may preview deltas. Structured callers only use the completed message.
+    preview = []
     for raw in _sse_events(response):
         event = json.loads(raw)
-        if not isinstance(event, dict) or event.get("type") in (
-            "error",
-            "response.failed",
-            "response.incomplete",
-        ):
+        if not isinstance(event, dict) or event.get("error"):
             raise Clarify(_INVALID)
-        if event.get("type") == "response.completed":
-            return _response_message(event.get("response"))
+        kind = event.get("type")
+        if kind in ("error", "response.failed", "response.incomplete"):
+            raise Clarify(_INVALID)
+        if incremental and kind == "response.output_text.delta":
+            delta = event.get("delta")
+            if not isinstance(delta, str):
+                raise Clarify(_INVALID)
+            preview.append(delta)
+            yield delta
+        if kind == "response.completed":
+            final = _response_message(event.get("response"))
+            prefix = "".join(preview)
+            if not final.startswith(prefix):
+                raise Clarify(_INVALID)
+            yield final[len(prefix) :]
+            return
     raise Clarify(_INVALID)
 
 
-def _read(response, *, responses=False):
+def _read(response, *, responses, incremental):
     if response.length is not None and response.length > MAX_RESPONSE_BYTES:
         raise Clarify(_INVALID)
     event_stream = response.headers.get_content_type() == "text/event-stream"
     if event_stream and responses:
-        text = _response_stream(response)
+        yield from _response_stream(response, incremental)
     elif event_stream:
-        parts = []
         stopped = False
         for raw in _sse_events(response):
             if raw.strip() == b"[DONE]":
@@ -179,26 +225,18 @@ def _read(response, *, responses=False):
             if stopped and delta:
                 raise Clarify(_INVALID)
             stopped |= finish
-            parts.append(delta)
+            yield delta
         else:
             if not stopped:
                 raise Clarify(_INVALID)
-        text = "".join(parts)
     else:
         raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES or response.length:
             raise Clarify(_INVALID)
-        if responses:
-            text = _response_message(json.loads(raw))
-        else:
-            text, _ = _content(raw, "message")
-    if not text.strip() or len(text) > _MAX_TEXT:
-        raise Clarify(_INVALID)
-    text.encode("utf-8")  # Reject unpaired JSON surrogates before returning to the UI.
-    return text.strip()
+        yield _response_message(json.loads(raw)) if responses else _content(raw, "message")[0]
 
 
-def _request(connection, messages, stream, cancel, deadline):
+def _request(connection, messages, stream, cancel, deadline, incremental):
     url = urlsplit(connection.endpoint())
     headers = {"Content-Type": "application/json"}
     if connection.api_key:
@@ -221,29 +259,90 @@ def _request(connection, messages, stream, cancel, deadline):
     # http.client never forwards credentials or the body to a redirect target.
     transport = HTTPSConnection if url.scheme == "https" else HTTPConnection
     conn = transport(url.hostname, url.port, timeout=max(0.05, deadline - monotonic()))
-    done = Event()
-    try:
-        conn.connect()
-        _check(cancel, deadline)
-        Thread(target=_watch, args=(conn.sock, done, cancel, deadline), daemon=True).start()
+    with _connected(conn, cancel, deadline):
         conn.request("POST", url.path, body=body, headers=headers)
         with conn.getresponse() as response:
             if response.status == 200:
-                return _read(response, responses=connection.uses_responses)
+                length = 0
+                nonblank = False
+                for delta in _read(
+                    response, responses=connection.uses_responses, incremental=incremental
+                ):
+                    _check(cancel, deadline)
+                    if not delta:
+                        continue
+                    length += len(delta)
+                    if length > _MAX_TEXT:
+                        raise Clarify(_INVALID)
+                    delta.encode("utf-8")  # Reject unpaired JSON surrogates before display.
+                    nonblank |= bool(delta.strip())
+                    yield delta
+                    _check(cancel, deadline)
+                if not nonblank:
+                    raise Clarify(_INVALID)
+                return False
             if response.status in (400, 422):
                 if _stream_rejected(response, connection.reasoning_effort) and stream:
-                    return None
-                raise Clarify(parameter_error(connection.reasoning_effort))
-            if response.status in (401, 403):
-                raise Clarify("模型服务拒绝访问，请检查 API Key 和模型权限")
-            if response.status == 404:
-                raise Clarify("未找到模型接口，请检查 API 地址与模型名称")
-            if response.status == 429:
-                raise Clarify("模型服务限流或额度不足，请稍后重试")
-            raise Clarify("模型服务未接受请求，请检查 API 地址与模型配置")
-    finally:
-        done.set()
-        conn.close()
+                    return True
+                raise Clarify(
+                    f"{parameter_error(connection.reasoning_effort)}（HTTP {response.status}）"
+                )
+            # Never echo provider bodies, URLs, headers, or model input in user-visible errors.
+            message = {
+                401: "模型服务未通过身份验证，请检查 API 密钥。",
+                403: "没有使用该模型的权限，请核对账号和模型名称。",
+                404: "未找到模型或接口，请核对服务地址和模型名称。",
+                405: "接口不接受此请求，请核对服务地址。",
+                408: "模型服务等待超时，请稍后重试。",
+                413: "模型服务拒绝了过大的请求，请缩短输入。",
+                429: "模型服务限流或额度不足，请稍后重试。",
+                504: "模型服务响应超时，请稍后重试。",
+            }.get(response.status)
+            if not message:
+                message = (
+                    "模型服务暂时不可用，请稍后重试。"
+                    if response.status >= 500
+                    else "模型服务未接受请求，请核对服务地址。"
+                )
+            raise Clarify(f"{message}（HTTP {response.status}）")
+
+
+def _exchange(connection, messages, cancel, stream, timeout, *, incremental):
+    deadline = monotonic() + (
+        timeout if timeout is not None else (90 if connection.reasoning_effort else TIMEOUT)
+    )
+    try:
+        _check(cancel, deadline)
+        retry = yield from _request(connection, messages, stream, cancel, deadline, incremental)
+        _check(cancel, deadline)
+        if retry:  # Explicit stream rejection before generation only.
+            yield from _request(connection, messages, False, cancel, deadline, incremental)
+            _check(cancel, deadline)
+    except TimeoutError:
+        raise Clarify(_TIMEOUT) from None
+    except Clarify:
+        _check(cancel, deadline)
+        raise
+    except ssl.SSLCertVerificationError:
+        raise Clarify("模型服务的 HTTPS 证书无法验证，请检查证书和服务地址。") from None
+    except socket.gaierror:
+        raise Clarify("无法解析模型服务域名，请检查地址和网络。") from None
+    except ConnectionRefusedError:
+        raise Clarify("模型服务拒绝连接，请检查服务是否启动以及端口是否正确。") from None
+    except (OSError, HTTPException, ValueError, TypeError, RecursionError):
+        _check(cancel, deadline)
+        raise Clarify("无法读取模型回答，请检查网络或接口兼容性") from None
+
+
+def stream_chat(
+    connection: Connection,
+    messages: list[dict],
+    *,
+    cancel: Event | None = None,
+    timeout: float = 90,
+) -> Iterator[str]:
+    """Yield display text. Only normal exhaustion confirms a complete reply."""
+    yield from _exchange(connection, messages, cancel, True, timeout, incremental=True)
 
 
 def chat(
@@ -252,25 +351,11 @@ def chat(
     *,
     cancel: Event | None = None,
     stream: bool = True,
+    timeout: float | None = None,
 ) -> str:
     """Return only completed assistant text. The caller validates its meaning."""
-    deadline = monotonic() + (90 if connection.reasoning_effort else TIMEOUT)
-    try:
-        _check(cancel, deadline)
-        answer = _request(connection, messages, stream, cancel, deadline)
-        _check(cancel, deadline)
-        if answer is None:  # Explicit stream rejection before generation only.
-            answer = _request(connection, messages, False, cancel, deadline)
-            _check(cancel, deadline)
-        return answer
-    except TimeoutError:
-        raise Clarify(_TIMEOUT) from None
-    except Clarify:
-        _check(cancel, deadline)
-        raise
-    except (OSError, HTTPException, ValueError, TypeError, RecursionError):
-        _check(cancel, deadline)
-        raise Clarify("无法读取模型回答，请检查网络或接口兼容性") from None
+    chunks = _exchange(connection, messages, cancel, stream, timeout, incremental=False)
+    return "".join(chunks).strip()
 
 
 def chat_probe(connection: Connection) -> str:

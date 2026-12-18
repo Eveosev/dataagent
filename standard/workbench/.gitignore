@@ -1,0 +1,9 @@
+/node_modules/
+/dist/
+/build/
+*.log
+*.sqlite*
+
+# Orca includes source directories called workspace, not runtime data.
+!/vendor/orca/src/renderer/src/lib/workspace/
+!/vendor/orca/src/shared/workspace/
