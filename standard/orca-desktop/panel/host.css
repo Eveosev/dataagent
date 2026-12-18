@@ -1,0 +1,108 @@
+/* The host sends resolved Orca theme values, including custom themes. */
+:root,
+:root.dark {
+  --pane: var(--background);
+  --fg: var(--foreground);
+  --text: color-mix(in srgb, var(--foreground) 90%, var(--background));
+  --sub: var(--muted-foreground);
+  --quiet: var(--muted-foreground);
+  --line: var(--border);
+  --soft-line: color-mix(in srgb, var(--border) 65%, transparent);
+  --edge: color-mix(in srgb, var(--foreground) 26%, var(--background));
+  --panel: var(--popover);
+  --hover: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --picked: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+:root:not(.dark) {
+  --blue: #2169aa;
+  --green: #176643;
+  --sky: #087465;
+  --lilac: #604794;
+  --amber: #8b570a;
+  --bad: #bf3530;
+  --shadow: 0 10px 32px rgb(0 0 0 / 10%);
+}
+.orca-hosted .graph-canvas {
+  background-color: var(--background);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--foreground) 12%, transparent) 0.9px,
+    transparent 1px
+  );
+}
+.orca-hosted .tools-heading {
+  background: var(--background);
+}
+.orca-hosted .tools-heading strong {
+  font-weight: 500;
+}
+.orca-hosted .tools-heading button {
+  white-space: nowrap;
+}
+.orca-hosted .tools-heading .sky-entry {
+  flex-shrink: 0;
+}
+.orca-hosted .tools-heading .icon-btn:has(> span) > svg {
+  display: none;
+}
+@container tools (max-width: 490px) {
+  .orca-hosted .tools-heading .icon-btn:has(> span) > svg {
+    display: block;
+  }
+}
+
+:root,
+:root.dark {
+  --app-font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+  --font-sans: var(--app-font-family);
+  --popover-foreground: var(--foreground);
+  --floating-border: var(--edge);
+  --worktree-sidebar-foreground: var(--foreground);
+  --worktree-sidebar-border: var(--line);
+  --worktree-sidebar: var(--sidebar);
+  --da-subtle: color-mix(in srgb, var(--background) 55%, var(--sidebar));
+  --da-surface: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  --da-hover: color-mix(in srgb, var(--foreground) 12%, var(--background));
+  --da-soft: color-mix(in srgb, var(--foreground) 3%, transparent);
+  --da-info: color-mix(in srgb, var(--blue) 13%, var(--background));
+  --da-safe: color-mix(in srgb, var(--sky) 13%, var(--background));
+  --da-caution: color-mix(in srgb, var(--amber) 13%, var(--background));
+  --da-problem: color-mix(in srgb, var(--bad) 14%, var(--background));
+  --da-derived: color-mix(in srgb, var(--lilac) 14%, var(--background));
+  --da-guide: color-mix(in srgb, var(--blue) 58%, var(--edge));
+  --da-warning-edge: color-mix(in srgb, var(--amber) 48%, var(--background));
+  --da-success-edge: color-mix(in srgb, var(--sky) 48%, var(--background));
+  --da-error-edge: color-mix(in srgb, var(--bad) 48%, var(--background));
+  --da-drop: color-mix(in srgb, var(--da-info) 94%, transparent);
+}
+.orca-hosted .graph-view:has(.start-here) > .toolbar {
+  display: none;
+}
+.orca-hosted .graph-view .asset-node {
+  box-shadow: 0 2px 6px rgb(0 0 0 / 6%);
+}
+.orca-hosted .graph-view .node-picked {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 18%, transparent);
+}
+.orca-hosted .mini-node {
+  border-color: var(--edge);
+}
+.orca-hosted .mini-node.n2 {
+  border-color: var(--da-guide);
+}
+.orca-hosted .empty-map {
+  opacity: 0.92;
+}
+.orca-hosted .start-here h1 {
+  font-size: 19px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.orca-hosted .tools-heading .icon-btn[aria-label='新对话'] {
+  color: var(--fg);
+}
+.orca-hosted .primary {
+  background: #23843c;
+}
+.orca-hosted .primary:enabled:hover {
+  background: #197434;
+}

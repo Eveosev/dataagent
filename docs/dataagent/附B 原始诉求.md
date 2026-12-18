@@ -176,3 +176,7 @@ feishu_obj: THaBd1ahRowfMex56mBcKU9Anwh
 > P0可以是这样；P1 ，我们是以 AgentCPM OS为后端，完成功能的对拍替换；是否可行
 
 > 记录这个方案，并且更新到飞书；然后那就按照这个方案，先实现P0，预留好P1的接口;
+
+## 保留 Orca 工作区并集成数据能力（2026-12-18）
+
+> 换一个角度去看待；在保留orca的基本功能以外，我希望把专注于DataAgent，FDE Harness，skylive的部分加进去，而不是全部都重0开始设计；重0开始，你留下来太多的bug

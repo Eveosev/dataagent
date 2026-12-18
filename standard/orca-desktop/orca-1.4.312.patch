@@ -1,0 +1,712 @@
+diff --git a/config/electron-builder.config.cjs b/config/electron-builder.config.cjs
+index b1a1bbed..24d55afb 100644
+--- a/config/electron-builder.config.cjs
++++ b/config/electron-builder.config.cjs
+@@ -186,7 +186,7 @@ const extraMetadata = buildElectronBuilderExtraMetadata({
+ })
+ // Separate dev-channel repos: 24 hourly tags/day would evict stable/RC from the ten-entry release feed; isolate adhoc from hourly subscribers too.
+ const devChannelRepo = isHourlyChannel ? 'orca-hourly' : isAdhocChannel ? 'orca-adhoc' : null
+-const appId = 'com.stablyai.orca'
++const appId = 'co.modelbest.dataagent.desktop'
+ const featureWallResources = {
+   from: 'resources/onboarding/feature-wall',
+   to: 'onboarding/feature-wall'
+@@ -313,29 +313,31 @@ const windowsRuntimeResources = existsSync(
+ // Shared with the terminal host helper so its purpose strings cannot drift from the app's.
+ const macUsageDescriptions = {
+   NSAppleEventsUsageDescription:
+-    'Orca allows terminal-launched developer tools to automate local apps when you request it.',
++    'DataAgent allows terminal-launched developer tools to automate local apps when you request it.',
+   NSBluetoothAlwaysUsageDescription:
+-    'Orca allows terminal-launched developer tools to access Bluetooth devices when you request it.',
++    'DataAgent allows terminal-launched developer tools to access Bluetooth devices when you request it.',
+   NSBluetoothPeripheralUsageDescription:
+-    'Orca allows terminal-launched developer tools to access Bluetooth devices when you request it.',
++    'DataAgent allows terminal-launched developer tools to access Bluetooth devices when you request it.',
+   NSCalendarsUsageDescription:
+-    'Orca allows terminal-launched developer tools to access your calendars when you request it.',
++    'DataAgent allows terminal-launched developer tools to access your calendars when you request it.',
+   NSCalendarsFullAccessUsageDescription:
+-    'Orca allows terminal-launched developer tools to access your calendars when you request it.',
+-  NSCameraUsageDescription: "Application requests access to the device's camera.",
++    'DataAgent allows terminal-launched developer tools to access your calendars when you request it.',
++  NSCameraUsageDescription:
++    '选择摄像头或组合画面后，DataAgent 会把视频发送到你配置的 SkyLive 实时服务。',
+   NSContactsUsageDescription:
+-    'Orca allows terminal-launched developer tools to access your contacts when you request it.',
++    'DataAgent allows terminal-launched developer tools to access your contacts when you request it.',
+   NSLocationUsageDescription:
+-    'Orca allows terminal-launched developer tools to access location when you request it.',
++    'DataAgent allows terminal-launched developer tools to access location when you request it.',
+   NSLocalNetworkUsageDescription:
+-    'Orca allows terminal-launched developer tools to discover and connect to local development servers when you request it.',
+-  NSMicrophoneUsageDescription: "Application requests access to the device's microphone.",
++    'DataAgent allows terminal-launched developer tools to discover and connect to local development servers when you request it.',
++  NSMicrophoneUsageDescription:
++    '开启语音输入或 SkyLive 后，DataAgent 会将声音用于你选择的语音服务。',
+   NSRemindersUsageDescription:
+-    'Orca allows terminal-launched developer tools to access your reminders when you request it.',
++    'DataAgent allows terminal-launched developer tools to access your reminders when you request it.',
+   NSRemindersFullAccessUsageDescription:
+-    'Orca allows terminal-launched developer tools to access your reminders when you request it.',
++    'DataAgent allows terminal-launched developer tools to access your reminders when you request it.',
+   NSAudioCaptureUsageDescription:
+-    'Orca allows terminal-launched developer tools to capture desktop audio when you request it.',
++    'DataAgent allows terminal-launched developer tools to capture desktop audio when you request it.',
+   NSBonjourServices: ['_http._tcp', '_https._tcp'],
+   ...MACOS_FOLDER_USAGE_DESCRIPTIONS
+ }
+@@ -345,8 +347,8 @@ const ORCA_MAC_TEAM_ID = '6CX3WHS9HZ'
+ /** @type {import('electron-builder').Configuration} */
+ module.exports = {
+   appId,
+-  productName: 'Orca',
+-  protocols: [{ name: 'Orca', schemes: ['orca'] }],
++  productName: 'DataAgent',
++  protocols: [],
+   releaseInfo: createUpdateManifestReleaseInfo(),
+   toolsets: { appimage: '1.0.3' },
+   // Temporary while on SignPath quota: omit the INTEGRITY/ELECTRONASAR resource from Orca.exe
+@@ -406,6 +408,7 @@ module.exports = {
+     '!out/electron-dev{,/**/*}',
+     '!out/native{,/**/*}',
+     '!out/packages{,/**/*}',
++    '!dataagent-service/**',
+     // The e2e harness's unsigned socket owner helper must never ship.
+     '!out/e2e-native{,/**/*}',
+     // extraResources already ships relay; duplicating it in asar added 14MB and let script-heuristic quarantine gut the whole archive (#20966/#20972).
+@@ -935,7 +938,7 @@ module.exports = {
+     // Set for ONNX Runtime (#22690, #39135), now gone; transcribe-cpp needs 11.0, Electron 12.0. Kept until
+     // Kelvin decides. The update-manifest gate reads this from Info.plist.
+     minimumSystemVersion: '13.4',
+-    icon: 'resources/build/icon.icns',
++    icon: 'resources/build/DataAgent.icns',
+     entitlements: 'resources/build/entitlements.mac.plist',
+     entitlementsInherit: 'resources/build/entitlements.mac.plist',
+     ...(isMacRelease
+@@ -959,6 +962,7 @@ module.exports = {
+     // Dev notarization preserves TCC identifier/team identity across cdhash changes; unticketed hourly updates otherwise lose folder grants with EPERM and no prompt.
+     notarize: isMacRelease,
+     extraResources: [
++      { from: 'dataagent-service', to: 'dataagent-service' },
+       ...commonExtraResources,
+       ...createPlatformRustHelperResources('darwin'),
+       ...createPackagedRuntimeNodeModuleResources('darwin'),
+diff --git a/config/scripts/native-build/macos/build-computer-macos.mjs b/config/scripts/native-build/macos/build-computer-macos.mjs
+index 40cb3bea..1a892bc9 100644
+--- a/config/scripts/native-build/macos/build-computer-macos.mjs
++++ b/config/scripts/native-build/macos/build-computer-macos.mjs
+@@ -18,7 +18,7 @@ const entitlementsPath = path.join(
+ const bundleId = process.env.ORCA_COMPUTER_MACOS_BUNDLE_ID ?? 'com.stablyai.orca.computer-use'
+ const displayName = 'Orca Computer Use'
+ const signingIdentity = resolveSigningIdentity()
+-const universalTriples = ['arm64-apple-macosx', 'x86_64-apple-macosx']
++const universalTriples = ['arm64-apple-macosx']
+ 
+ if (process.platform !== 'darwin') {
+   process.exit(0)
+diff --git a/config/scripts/native-build/macos/build-menu-bar-macos.mjs b/config/scripts/native-build/macos/build-menu-bar-macos.mjs
+index f950075d..adf918e7 100644
+--- a/config/scripts/native-build/macos/build-menu-bar-macos.mjs
++++ b/config/scripts/native-build/macos/build-menu-bar-macos.mjs
+@@ -29,7 +29,7 @@ export function buildDevMenuBarApp(parentAppPath, parentBundleId) {
+ 
+ export function buildMenuBarApp({
+   appPath,
+-  bundleId = 'com.stablyai.orca.menu-bar',
++  bundleId = 'co.modelbest.dataagent.desktop.menu-bar',
+   singleArch = false
+ } = {}) {
+   if (process.platform !== 'darwin') {
+diff --git a/config/scripts/native-build/macos/build-notification-status-macos.mjs b/config/scripts/native-build/macos/build-notification-status-macos.mjs
+index 3ee0e450..23a938a2 100644
+--- a/config/scripts/native-build/macos/build-notification-status-macos.mjs
++++ b/config/scripts/native-build/macos/build-notification-status-macos.mjs
+@@ -21,11 +21,11 @@ if (process.platform !== 'darwin') {
+ }
+ 
+ const args = process.argv.slice(2)
+-const bundleId = readArg('--bundle-id') ?? 'com.stablyai.orca'
++const bundleId = readArg('--bundle-id') ?? 'co.modelbest.dataagent.desktop'
+ const outputPath = readArg('--output') ?? defaultOutputPath
+ // Why: dev launches only need the host architecture; release builds ship a
+ // universal binary matching the app's x64 + arm64 targets.
+-const singleArch = args.includes('--single-arch')
++const singleArch = process.arch === 'arm64' || args.includes('--single-arch')
+ 
+ const workDir = path.join(tmpdir(), `orca-notification-status-${process.pid}`)
+ mkdirSync(workDir, { recursive: true })
+diff --git a/config/scripts/native-build/macos/swift-cli-helper-macos.mjs b/config/scripts/native-build/macos/swift-cli-helper-macos.mjs
+index a027637a..2417b2fb 100644
+--- a/config/scripts/native-build/macos/swift-cli-helper-macos.mjs
++++ b/config/scripts/native-build/macos/swift-cli-helper-macos.mjs
+@@ -14,9 +14,10 @@ export function buildSwiftCliHelper({ nativeDir, executable, argv, minimumMacOSV
+   const outputPath =
+     readArg(argv, '--output') ??
+     path.join(repoRoot, 'native', nativeDir, '.build', 'release', executable)
+-  const triples = argv.includes('--single-arch')
+-    ? [process.arch === 'arm64' ? 'arm64-apple-macosx' : 'x86_64-apple-macosx']
+-    : ['arm64-apple-macosx', 'x86_64-apple-macosx']
++  const triples =
++    process.arch === 'arm64' || argv.includes('--single-arch')
++      ? [process.arch === 'arm64' ? 'arm64-apple-macosx' : 'x86_64-apple-macosx']
++      : ['arm64-apple-macosx', 'x86_64-apple-macosx']
+   const workDir = mkdtempSync(path.join(tmpdir(), `${executable}-`))
+   try {
+     const builtBinaries = triples.map((triple) => {
+diff --git a/src/main/persistence/loading-store/profile-loading/initial-home-workspace.ts b/src/main/persistence/loading-store/profile-loading/initial-home-workspace.ts
+index 3790ed67..f43d3356 100644
+--- a/src/main/persistence/loading-store/profile-loading/initial-home-workspace.ts
++++ b/src/main/persistence/loading-store/profile-loading/initial-home-workspace.ts
+@@ -1,9 +1,98 @@
++import { randomUUID } from 'node:crypto'
+ import { homedir } from 'node:os'
++import { createFolder, prepareProject, projectLocation } from '../../../dataagent/project'
+ import { createInitialFolderWorkspaceState } from '../../../../shared/folder-workspaces/initial-folder-workspace-state'
+ import type { PersistedState } from '../../../../shared/orca-profiles/persisted-state-types'
+ import { createLocalProjectRecord } from '../../../workspaces/catalog/local-project-record'
+ 
+ export function createInitialHomeWorkspaceState(state: PersistedState): PersistedState {
+-  const home = createLocalProjectRecord({ path: homedir(), kind: 'folder', displayName: '~' })
+-  return createInitialFolderWorkspaceState(state, home)
++  const root = process.env.ORCA_USER_DATA_PATH
++  if (!root) {
++    return createInitialFolderWorkspaceState(
++      state,
++      createLocalProjectRecord({
++        path: homedir(),
++        kind: 'folder',
++        displayName: '~'
++      })
++    )
++  }
++  const name = '我的项目'
++  const home = createLocalProjectRecord({
++    path: createFolder(root, name),
++    kind: 'folder',
++    displayName: name
++  })
++  const project = projectLocation(root, home)
++  prepareProject(project)
++  const initial = createInitialFolderWorkspaceState(state, home)
++  const worktreeId = initial.workspaceSession.activeWorktreeId!
++  const groupId = randomUUID()
++  return {
++    ...initial,
++    settings: {
++      ...initial.settings,
++      uiLanguage: 'zh',
++      theme: 'dark',
++      rightSidebarOpenByDefault: false,
++      pluginAppThemeDark: 'plugin:stablyai.orca-github-vscode-theme/github-dark-default',
++      experimentalAppRail: false,
++      showMenuBarIcon: false
++    },
++    ui: {
++      ...initial.ui,
++      sidebarWidth: 252,
++      rightSidebarOpen: false,
++      setupGuideSidebarDismissed: true,
++      worktreeCardsMinimalDisplayIntroSeen: true,
++      featureTipsSeenIds: [...(initial.ui.featureTipsSeenIds ?? []), 'bots-teammate'],
++      mobileEmulatorTabIntroDismissed: true
++    },
++    onboarding: {
++      ...initial.onboarding,
++      closedAt: Date.now(),
++      outcome: 'dismissed',
++      checklist: { ...initial.onboarding.checklist, dismissed: true }
++    },
++    workspaceSession: {
++      ...initial.workspaceSession,
++      unifiedTabs: {
++        [worktreeId]: [
++          {
++            id: project.file,
++            entityId: project.file,
++            groupId,
++            worktreeId,
++            contentType: 'editor',
++            label: '项目数据',
++            customLabel: null,
++            color: null,
++            sortOrder: 0,
++            createdAt: Date.now()
++          }
++        ]
++      },
++      tabGroups: {
++        [worktreeId]: [
++          { id: groupId, worktreeId, activeTabId: project.file, tabOrder: [project.file] }
++        ]
++      },
++      tabGroupLayouts: { [worktreeId]: { type: 'leaf', groupId } },
++      activeGroupIdByWorktree: { [worktreeId]: groupId },
++      openFilesByWorktree: {
++        [worktreeId]: [
++          {
++            filePath: project.file,
++            relativePath: '项目数据',
++            worktreeId,
++            language: 'plaintext',
++            readOnly: true
++          }
++        ]
++      },
++      activeFileIdByWorktree: { [worktreeId]: project.file },
++      activeTabTypeByWorktree: { [worktreeId]: 'editor' },
++      defaultTerminalTabsAppliedByWorktreeId: { [worktreeId]: true }
++    }
++  }
+ }
+diff --git a/src/main/startup/configure-process.ts b/src/main/startup/configure-process.ts
+index 0aeaeaf1..ce017637 100644
+--- a/src/main/startup/configure-process.ts
++++ b/src/main/startup/configure-process.ts
+@@ -214,7 +214,12 @@ export function configureDevUserDataPath(isDev: boolean): void {
+     return
+   }
+ 
++  app.setName('DataAgent')
+   if (!isDev) {
++    const ownPath = join(app.getPath('appData'), 'DataAgent Desktop')
++    mkdirSync(ownPath, { recursive: true, mode: 0o700 })
++    app.setPath('userData', ownPath)
++    app.setPath('sessionData', ownPath)
+     return
+   }
+   const overrideUserDataPath = process.env.ORCA_DEV_USER_DATA_PATH
+@@ -224,7 +229,7 @@ export function configureDevUserDataPath(isDev: boolean): void {
+     return
+   }
+   // Why: launches that bypass the dev runner still need a dev-only path, or they overwrite the packaged app's runtime pointer under userData and break the orca CLI.
+-  app.setPath('userData', join(app.getPath('appData'), 'orca-dev'))
++  app.setPath('userData', join(app.getPath('appData'), 'dataagent-desktop-dev'))
+ }
+ 
+ function areSameE2EHomePath(left: string, right: string): boolean {
+@@ -253,8 +258,8 @@ export function configureOrcaUserDataPathEnv(): void {
+ 
+ export function shouldInstallManagedHooks(isDev: boolean): boolean {
+   void isDev
+-  // Codex hooks now target Orca-owned homes; retain installation until every agent has its own seam.
+-  return true
++  // Do not overwrite the user's global Orca hooks from an independent desktop build.
++  return false
+ }
+ 
+ export function installDevParentDisconnectQuit(isDev: boolean): void {
+diff --git a/src/main/startup/profile-startup/dev-instance-identity.ts b/src/main/startup/profile-startup/dev-instance-identity.ts
+index 125b2413..236a730f 100644
+--- a/src/main/startup/profile-startup/dev-instance-identity.ts
++++ b/src/main/startup/profile-startup/dev-instance-identity.ts
+@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
+ import path from 'node:path'
+ import type { AppIdentity } from '../../../shared/app-lifecycle/identity/app-identity'
+ 
+-const BASE_APP_NAME = 'Orca'
+-const BASE_APP_USER_MODEL_ID = 'com.stablyai.orca'
++const BASE_APP_NAME = 'DataAgent'
++const BASE_APP_USER_MODEL_ID = 'co.modelbest.dataagent.desktop'
+ const MAX_LABEL_LENGTH = 80
+ 
+ export type DevInstanceIdentity = AppIdentity & {
+diff --git a/src/main/updater/lifecycle/updater-menu-checks.ts b/src/main/updater/lifecycle/updater-menu-checks.ts
+index 2b0b3041..e29d3ec4 100644
+--- a/src/main/updater/lifecycle/updater-menu-checks.ts
++++ b/src/main/updater/lifecycle/updater-menu-checks.ts
+@@ -24,7 +24,7 @@ export abstract class UpdaterMenuChecks extends UpdaterScheduling {
+     ) {
+       return
+     }
+-    if (!app.isPackaged) {
++    if (!app.isPackaged || app.getName() === 'DataAgent') {
+       this.sendStatus({ state: 'not-available', userInitiated: true })
+       return
+     }
+diff --git a/src/main/window/attach-main-window-services.ts b/src/main/window/attach-main-window-services.ts
+index 1270d10b..09aed47a 100644
+--- a/src/main/window/attach-main-window-services.ts
++++ b/src/main/window/attach-main-window-services.ts
+@@ -32,7 +32,6 @@ import {
+   requestSystemMediaAccess
+ } from '../browser/site-settings/permissions/browser-media-access'
+ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
+-import { hasWorkingUpdateAgents } from '../updater/lifecycle/update-agent-activity'
+ import type { RuntimeWorktreeLifecycleEvent } from '../runtime/workspaces/lifecycle/worktree-lifecycle-event'
+ import type {
+   PreQuitCleanupFailureMode,
+@@ -46,7 +45,7 @@ import {
+   setWorktreeBaseDirectoryWatcherSyncContext
+ } from '../ipc/worktrees/creation/worktree-base-directory-watcher'
+ import { startLazyFolderRepoGitUpgradeWatch } from '../ipc/worktrees/listing/lazy-folder-repo-git-upgrade'
+-import { scheduleMainWindowAutoUpdaterSetup } from '../updater/lifecycle/main-window-updater'
++import { allowDataWindowPicker, registerDataAgent } from '../dataagent/desktop'
+ import { registerRuntimeWindowLifecycle } from './runtime-window-lifecycle'
+ import { registerDroppedPathPreparation } from './file-drop/dropped-path-preparation-ipc'
+ import { isPluginFramePermissionRequest } from './security/host-frame-permission-policy'
+@@ -64,7 +63,7 @@ let openCodeConfigDirGcScheduled = false
+ export async function attachMainWindowServices(
+   mainWindow: BrowserWindow,
+   store: Store,
+-  nativeSettings: NativeSettingsProjection,
++  _nativeSettings: NativeSettingsProjection,
+   runtime: OrcaRuntimeService,
+   getSelectedCodexHomePath?: GetSelectedCodexHomePath,
+   prepareClaudeAuth?: (
+@@ -200,10 +199,8 @@ export async function attachMainWindowServices(
+     return getAgentSessionAttachmentStore()
+   })
+   registerTccPromptNoticeHandlers(mainWindow)
+-  scheduleMainWindowAutoUpdaterSetup(mainWindow, nativeSettings, {
+-    ...options,
+-    hasWorkingAgents: () => hasWorkingUpdateAgents(runtime.getAgentStatusSnapshotFn?.() ?? [])
+-  })
++  // This derivative must never replace itself with an upstream Orca release.
++  registerDataAgent(mainWindow, store)
+   registerRuntimeWindowLifecycle(mainWindow, runtime)
+ 
+   installPluginDesktopFrameServices(mainWindow, store)
+@@ -215,6 +212,10 @@ export async function attachMainWindowServices(
+         callback(false)
+         return
+       }
++      if (permission === 'display-capture') {
++        callback(allowDataWindowPicker(_webContents, details))
++        return
++      }
+       if (permission === 'media') {
+         void requestSystemMediaAccess(details).then(callback, (error: unknown) => {
+           console.error('[permissions] Failed to request media access:', error)
+diff --git a/src/preload/index.ts b/src/preload/index.ts
+index debd8772..8457c0d7 100644
+--- a/src/preload/index.ts
++++ b/src/preload/index.ts
+@@ -232,6 +232,27 @@ const api = {
+ if (process.contextIsolated) {
+   try {
+     contextBridge.exposeInMainWorld('api', api)
++    if (process.isMainFrame) {
++      const invoke = (action: string, worktree: string, file = '', client = 'owner') =>
++        ipcRenderer.invoke('dataagent:project', action, worktree, file, client)
++      contextBridge.exposeInMainWorld('projectData', {
++        onDisconnect: (callback: (client: string) => void) => {
++          const onExit = (_event: Electron.IpcRendererEvent, client: string) => callback(client)
++          ipcRenderer.on('dataagent:disconnect', onExit)
++          return () => {
++            ipcRenderer.removeListener('dataagent:disconnect', onExit)
++          }
++        },
++        create: (name: string) => invoke('create', name),
++        open: (id: string) => invoke('open', id),
++        references: (id: string) => invoke('references', id),
++        attach: (id: string, file: string, client: string) => invoke('attach', id, file, client),
++        visibility: (id: string, file: string, client: string, visible: boolean) =>
++          invoke(visible ? 'show' : 'hide', id, file, client),
++        detach: (id: string, file: string, client: string) => invoke('detach', id, file, client),
++        registry: (id: string, file: string, client: string) => invoke('registry', id, file, client)
++      })
++    }
+   } catch (error) {
+     console.error(error)
+   }
+diff --git a/src/renderer/index.html b/src/renderer/index.html
+index e967602d..018281ab 100644
+--- a/src/renderer/index.html
++++ b/src/renderer/index.html
+@@ -6,7 +6,7 @@
+       http-equiv="Content-Security-Policy"
+       content="img-src 'self' data: blob: http: https: file: orca-media: orca-preview: orca-jira-image: orca-plugin-image: orca-connector-avatar:"
+     />
+-    <title>Orca</title>
++    <title>DataAgent</title>
+     <!-- CSP is relaxed during development; electron-vite injects a stricter policy for production builds -->
+   </head>
+ 
+diff --git a/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx b/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx
+index 9c60b94d..c8cbff61 100644
+--- a/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx
++++ b/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx
+@@ -188,8 +188,8 @@ export function TitlebarLeftControls({ layout }: { layout: AppChromeLayout }): R
+         {showSidebar && !hasCustomTitleBar && showTitlebarAppName && !isSecondaryWindow && (
+           <ContextMenu onOpenChange={setAppNameMenuOpen}>
+             <ContextMenuTrigger asChild>
+-              <div className="titlebar-app-name" aria-label={t('auto.App.5096cbbc86', 'Orca')}>
+-                <span className="titlebar-app-name-main">{t('auto.App.5096cbbc86', 'Orca')}</span>
++              <div className="titlebar-app-name" aria-label="DataAgent">
++                <span className="titlebar-app-name-main">DataAgent</span>
+               </div>
+             </ContextMenuTrigger>
+             {hasOpenedAppNameMenu ? (
+diff --git a/src/renderer/src/components/native-chat/NativeChatMentionOption.tsx b/src/renderer/src/components/native-chat/NativeChatMentionOption.tsx
+index d4a62a72..7d735f89 100644
+--- a/src/renderer/src/components/native-chat/NativeChatMentionOption.tsx
++++ b/src/renderer/src/components/native-chat/NativeChatMentionOption.tsx
+@@ -1,3 +1,5 @@
++import { Database } from 'lucide-react'
++import type { ProjectReference } from '@/dataagent/references'
+ import { translate } from '@/i18n/i18n'
+ import { FilenameFirstPath } from '@/components/file-actions/file-path-cursor-tooltip'
+ import { FileTypeIcon, FolderIcon } from '@/components/icons/FileTypeIcon'
+@@ -46,11 +48,13 @@ function Highlighted({
+ /** One `@` menu row: a room member (a bot) by name, or else a workspace file or folder. A paused
+  *  member is muted, never faded, so its name stays readable. */
+ export function NativeChatMentionOption({
++  asset,
+   value,
+   member,
+   match
+ }: {
+   value: string
++  asset?: ProjectReference
+   member: NativeChatRoomMention | undefined
+   match?: NativeChatRoomMemberMatch
+ }): React.JSX.Element {
+@@ -94,6 +98,18 @@ export function NativeChatMentionOption({
+       </>
+     )
+   }
++  if (asset) {
++    return (
++      <>
++        <Database className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
++        <span className="min-w-0 flex-1 truncate">{asset.name}</span>
++        <span className="shrink-0 text-xs text-muted-foreground">
++          {asset.origin === 'fde' ? 'FDE' : asset.type === 'report' ? '分析成果' : '项目数据'} · v
++          {asset.version}
++        </span>
++      </>
++    )
++  }
+   const iconClass = 'mt-0.5 size-3.5 shrink-0 text-muted-foreground'
+   return (
+     <>
+diff --git a/src/renderer/src/components/native-chat/composer/pickers/NativeChatAutocompleteMenus.tsx b/src/renderer/src/components/native-chat/composer/pickers/NativeChatAutocompleteMenus.tsx
+index c3291dee..9beba49e 100644
+--- a/src/renderer/src/components/native-chat/composer/pickers/NativeChatAutocompleteMenus.tsx
++++ b/src/renderer/src/components/native-chat/composer/pickers/NativeChatAutocompleteMenus.tsx
+@@ -329,6 +329,7 @@ export const NativeChatMentionMenu = memo(function NativeChatMentionMenu({
+         className={cn(member && 'items-center', opens && '!pr-20')}
+       >
+         <NativeChatMentionOption
++          asset={mention.assets?.find((item) => item.path === path)}
+           value={path}
+           member={member}
+           match={room ? matchOf(path) : undefined}
+diff --git a/src/renderer/src/components/native-chat/composer/pickers/native-chat-file-mention-token.ts b/src/renderer/src/components/native-chat/composer/pickers/native-chat-file-mention-token.ts
+index f2486eca..196b1d78 100644
+--- a/src/renderer/src/components/native-chat/composer/pickers/native-chat-file-mention-token.ts
++++ b/src/renderer/src/components/native-chat/composer/pickers/native-chat-file-mention-token.ts
+@@ -9,6 +9,10 @@ import {
+ /** The `@` token for a picked workspace file, written from the sub-folder the chat runs in; undefined
+  *  keeps the workspace-relative default. Read at pick time, so typing subscribes to nothing. */
+ export function nativeChatFileMentionToken(tabId: string, path: string): string | undefined {
++  // Project references are already absolute, even for a chat rooted in a subfolder.
++  if (/\/DataProjects\/[0-9a-f]{32}\/references\//.test(path)) {
++    return undefined
++  }
+   const state = useAppStore.getState()
+   const worktreeId = findNativeChatTabOwnerWorktreeId(state, tabId)
+   const folder = worktreeId && resolveNativeChatSessionFolder(state, tabId, worktreeId)
+diff --git a/src/renderer/src/components/native-chat/composer/pickers/use-native-chat-mention-files.ts b/src/renderer/src/components/native-chat/composer/pickers/use-native-chat-mention-files.ts
+index de244cd2..d71e18f7 100644
+--- a/src/renderer/src/components/native-chat/composer/pickers/use-native-chat-mention-files.ts
++++ b/src/renderer/src/components/native-chat/composer/pickers/use-native-chat-mention-files.ts
+@@ -1,3 +1,5 @@
++import { useProjectReferences } from '@/dataagent/use-project-references'
++import { rankedReferences, type ProjectReference } from '@/dataagent/references'
+ import { workspaceFileRoot } from '@/lib/files/search/workspace-file-root'
+ import { useMemo } from 'react'
+ import { useAppStoreKey } from '@/store/use-app-store-keys'
+@@ -15,6 +17,7 @@ const NO_FILES: readonly string[] = []
+ export type NativeChatMentionFiles = {
+   /** Workspace-relative paths, best match first; a folder's ends in `/`. */
+   files: readonly string[]
++  assets?: ProjectReference[]
+   loading: boolean
+   failed: boolean
+ }
+@@ -34,6 +37,7 @@ export function useNativeChatMentionFiles(args: {
+       : null
+   )
+   const worktreePath = workspaceFileRoot(useFileListWorktree(worktreeId))
++  const assets = useProjectReferences(worktreeId, enabled)
+   const history = useQuickOpenHistory(worktreeId, worktreePath)
+   const list = useRuntimeFileListForWorktree({
+     enabled,
+@@ -45,17 +49,21 @@ export function useNativeChatMentionFiles(args: {
+ 
+   return useMemo(
+     () => ({
+-      files:
++      assets,
++      files: rankedReferences(
++        query,
++        assets,
+         query === null
+           ? NO_FILES
+           : rankQuickOpenFilesWithHistory(query, withFolderPaths(list.files), history, () =>
+               worktreeHostFoldsUnicodeSpellings(worktreeId, worktreePath)
+             )
+               .slice(0, MENTION_FILE_LIMIT)
+-              .map((item) => item.path),
++              .map((item) => item.path)
++      ),
+       loading: list.loading,
+       failed
+     }),
+-    [failed, history, list.files, list.loading, query, worktreeId, worktreePath]
++    [assets, failed, history, list.files, list.loading, query, worktreeId, worktreePath]
+   )
+ }
+diff --git a/src/renderer/src/components/native-chat/host-access/NativeChatEmptyState.tsx b/src/renderer/src/components/native-chat/host-access/NativeChatEmptyState.tsx
+index c6bd9c68..f2c32e2c 100644
+--- a/src/renderer/src/components/native-chat/host-access/NativeChatEmptyState.tsx
++++ b/src/renderer/src/components/native-chat/host-access/NativeChatEmptyState.tsx
+@@ -1,4 +1,5 @@
+ import { MessageSquare, TriangleAlert } from 'lucide-react'
++import { useActiveRepo } from '@/store/repos/use-repository-catalog'
+ import { translate } from '@/i18n/i18n'
+ import { useTranslate, type Translate } from '@/i18n/use-translate'
+ import { cn } from '@/lib/class-names'
+@@ -86,7 +87,11 @@ export function NativeChatEmptyState({
+           <p className="text-sm font-medium text-chat-foreground-strong">{copy.title}</p>
+           {copy.subtitle ? (
+             <p className="max-w-sm text-balance text-xs text-chat-foreground-faint">
+-              {copy.subtitle}
++              {window.projectData && kind === 'empty' && !shownPersona ? (
++                <ProjectChatSubtitle fallback={copy.subtitle} />
++              ) : (
++                copy.subtitle
++              )}
+             </p>
+           ) : null}
+           {status}
+@@ -96,6 +101,14 @@ export function NativeChatEmptyState({
+   )
+ }
+ 
++function ProjectChatSubtitle({ fallback }: { fallback: string }) {
++  const repo = useActiveRepo()
++  if (repo?.kind === 'folder' && /\/Workspaces\/local-[A-Za-z0-9]{6}\/[^/]+$/.test(repo.path)) {
++    return <>输入 @ 引用项目资料，或打开「项目数据」查看关系和分析成果。</>
++  }
++  return <>{fallback}</>
++}
++
+ function emptyStateCopy(
+   kind: 'loading' | 'empty' | 'error' | 'not-agent',
+   words: { message?: string; headline?: string },
+diff --git a/src/renderer/src/components/sidebar/chrome/SidebarNav.tsx b/src/renderer/src/components/sidebar/chrome/SidebarNav.tsx
+index c1391d2d..a7fbccc4 100644
+--- a/src/renderer/src/components/sidebar/chrome/SidebarNav.tsx
++++ b/src/renderer/src/components/sidebar/chrome/SidebarNav.tsx
+@@ -1,3 +1,4 @@
++import { ProjectEntry } from '@/dataagent/ProjectEntry'
+ import React from 'react'
+ import { BookOpen, CalendarClock, EyeOff, Files, Search, Smartphone } from 'lucide-react'
+ import { useAppStore } from '@/store/index'
+@@ -172,6 +173,7 @@ const SidebarNav = React.memo(function SidebarNav({
+           ))}
+         </span>
+       </button>
++      <ProjectEntry />
+       {projectScoped ? null : (
+         <>
+           <SetupGuideSidebarEntry />
+diff --git a/src/renderer/src/components/tab-bar/strip/tab-strip-activation.test.tsx b/src/renderer/src/components/tab-bar/strip/tab-strip-activation.test.tsx
+index d17ab933..7f529ffe 100644
+--- a/src/renderer/src/components/tab-bar/strip/tab-strip-activation.test.tsx
++++ b/src/renderer/src/components/tab-bar/strip/tab-strip-activation.test.tsx
+@@ -29,3 +29,19 @@ it('ignores keys while disabled', () => {
+ 
+   expect(onActivate).not.toHaveBeenCalled()
+ })
++
++it('keeps the first tab press when keyboard focus leaves a project data pane', async () => {
++  const { createEmbedderWindowFocusGuard } = await import('./tab-strip-pointer-gesture')
++  const frame = document.createElement('iframe')
++  frame.dataset.projectData = 'true'
++  const focused = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(frame)
++  try {
++    const guard = createEmbedderWindowFocusGuard(document)
++    expect(guard.onWindowFocus()).toBe(true)
++    expect(guard.onWindowFocus()).toBe(false)
++    delete frame.dataset.projectData
++    expect(createEmbedderWindowFocusGuard(document).onWindowFocus()).toBe(false)
++  } finally {
++    focused.mockRestore()
++  }
++})
+diff --git a/src/renderer/src/components/tab-bar/strip/tab-strip-pointer-gesture.ts b/src/renderer/src/components/tab-bar/strip/tab-strip-pointer-gesture.ts
+index 83d264d3..02095c07 100644
+--- a/src/renderer/src/components/tab-bar/strip/tab-strip-pointer-gesture.ts
++++ b/src/renderer/src/components/tab-bar/strip/tab-strip-pointer-gesture.ts
+@@ -8,7 +8,11 @@ const forgivenEmbedderWindowEvents = new WeakSet<Event>()
+ function isGuestHoldingKeyboard(
+   doc: Document | undefined = typeof document !== 'undefined' ? document : undefined
+ ): boolean {
+-  return doc?.activeElement?.tagName === 'WEBVIEW'
++  const active = doc?.activeElement
++  return (
++    active?.tagName === 'WEBVIEW' ||
++    (active?.tagName === 'IFRAME' && active.getAttribute('data-project-data') === 'true')
++  )
+ }
+ 
+ /** Forgive embedder blur/focus bounces caused by webview guests or agent input, while letting real app switches cancel. */
+diff --git a/src/renderer/src/components/tab-group/TabGroupPanel.tsx b/src/renderer/src/components/tab-group/TabGroupPanel.tsx
+index 4f2d2596..be288e53 100644
+--- a/src/renderer/src/components/tab-group/TabGroupPanel.tsx
++++ b/src/renderer/src/components/tab-group/TabGroupPanel.tsx
+@@ -30,6 +30,7 @@ import {
+   useAllTabsElsewhere
+ } from '../terminal/workbench/AllTabsElsewhereNotice'
+ import { isSplitLandingGroup } from '@/store/slices/tabs/split-landing-groups'
++import { DataTab, useDataTab } from '@/dataagent/DataTab'
+ import { TabGroupEditorSlot } from './TabGroupEditorSlot'
+ import { useIsQuickCommandEditorOpen } from '../tab-bar/quick-commands/quick-command-editor-presence'
+ import { captureWorkspaceEmptiedReaction } from '../../lib/workspace/tabs/close/workspace-emptied-reaction'
+@@ -161,6 +162,8 @@ export default function TabGroupPanel({
+     showsSplitLanding,
+     groupIsEmpty
+   } = useAppStore((state) => selectBodyState(state, worktreeId, groupId))
++  const dataFile = useDataTab(worktreeId, groupId)
++  const dataActive = !!dataFile && dataFile.id === activeTabEntityId
+   // Every tab moved to tab windows: keep the new-tab landing and say where they went.
+   const allTabsElsewhere = useAllTabsElsewhere(worktreeId, isVisible && groupIsEmpty)
+   // Keep the strip mounted only while visible or while its quick-command dialog is open.
+@@ -297,7 +300,16 @@ export default function TabGroupPanel({
+             data-active-content-type={activeTabContentType ?? undefined}
+           />
+         ) : null}
++        {dataFile && (
++          <DataTab
++            key={dataFile.filePath}
++            worktreeId={worktreeId}
++            file={dataFile.filePath}
++            visible={isVisible && dataActive}
++          />
++        )}
+         {activeTabId &&
++          !dataActive &&
+           activeTabEntityId &&
+           activeTabContentType &&
+           toVisibleTabType(activeTabContentType) === 'editor' && (
+diff --git a/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts b/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts
+index 4363332d..4d286089 100644
+--- a/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts
++++ b/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts
+@@ -95,7 +95,11 @@ function openAgentInNewTab(
+     preferredSurface: args.preferredSurface,
+     selectedExecutionHostId: args.selectedExecutionHostId,
+     workspace: { kind: workspaceKindForWorktreeId(worktreeId), worktreeId },
+-    prompt: trimmedPrompt,
++    // Preserve the separator after a file mention in an explicitly editable chat draft.
++    prompt:
++      hasPrompt && args.requestedSurface === 'chat' && promptDelivery === 'draft'
++        ? prompt
++        : trimmedPrompt,
+     promptDelivery: routePromptDelivery,
+     tuiCustomization: { cwd: initialCwd },
+     ...(sessionOptions ? { launchOptions: sessionOptions } : {}),

@@ -1,0 +1,315 @@
+--- a/workbench/src/api.js
++++ b/workbench/src/api.js
+@@ -3,6 +3,10 @@
+   const res = await fetch('/api/' + url, {
+     method: body === undefined ? 'GET' : 'POST',
+-    headers: { 'X-DataAgent': key, 'Content-Type': 'application/json' },
++    headers: {
++      Authorization: window.dataagent.authorization(),
++      'X-DataAgent': key,
++      'Content-Type': 'application/json'
++    },
+     body: body === undefined ? undefined : JSON.stringify(body),
+     ...options
+   })
+--- a/workbench/src/store.js
++++ b/workbench/src/store.js
+@@ -419,25 +419,21 @@
+ }
+ export async function openNativeChat() {
+   if (!get().data.orca) return newTask()
+-  const answer = await pathApi('orca-chat', {})
++  const answer = await window.dataagent.openChat()
+   if (answer.surface !== 'structured') toast('当前提供方已在 Orca 终端中打开。')
+ }
+-async function copyNativeReference(ids) {
+-  const assets = ids.map((id) => get().data.byId[id])
+-  if (assets.some((a) => !a || a.blocked)) throw Error('资料不可用，请检查授权。')
+-  const text = assets
+-    .map((a) => {
+-      const file = get().data.references?.[a.id]
+-      return (file ? '@' + file + ' ' : '') + '[DataAgent ' + a.id + ' v' + a.version + ']'
+-    })
+-    .join(' ')
+-  await navigator.clipboard.writeText(text)
+-  toast('已复制资料引用，粘贴到 Orca 对话中即可。')
++async function draftNativeReference(ids) {
++  const picks = ids.map((id) => {
++    const asset = get().data.byId[id]
++    if (!asset || asset.blocked) throw Error('资料不可用，请检查授权。')
++    return { id, version: asset.version }
++  })
++  await window.dataagent.openChat(picks)
++  set({ modal: null, drawer: '' })
+ }
+ export async function newTask(ids = [], groupId) {
+   if (get().data.orca && ids.length) {
+-    await copyNativeReference(ids)
+-    return openNativeChat()
++    return draftNativeReference(ids)
+   }
+   const pid = project(),
+     { id } = await mutate('tasks')
+@@ -447,7 +443,7 @@
+   return id
+ }
+ export function reference(asset) {
+-  if (get().data.orca && !get().session) return guard(() => copyNativeReference([asset]))
++  if (get().data.orca && !get().session) return guard(() => draftNativeReference([asset]))
+   const task = taskFor()
+   if (!task) return guard(() => newTask([asset]))
+   openTab(task.id)
+--- a/workbench/src/shell/Inspector.jsx
++++ b/workbench/src/shell/Inspector.jsx
+@@ -1,6 +1,6 @@
+ import { ImportQueue } from '../dialogs/ImportQueue'
+ import { startRecovery } from '../views/ImportHelp'
+-import { useState } from 'react'
++import { useState, useSyncExternalStore } from 'react'
+ import { RightSidebarPanelCard } from '@orca/components/right-sidebar/layout/right-sidebar-panel-card'
+ import { SidebarToggleIcon } from '@orca/components/icons/SidebarToggleIcon'
+ import {
+@@ -21,4 +21,5 @@
+ import { Resize } from './Sidebar'
+ import {
+   activeId,
++  guard,
+   openTab,
+@@ -36,6 +37,47 @@
+ import { assetMenu } from '../views/Graph'
+ import { Details, Records } from '../views/Records'
+ import { Preview } from '../live/LiveProvider'
++function watchChats(update) {
++  window.addEventListener('workspace-chats', update)
++  return () => window.removeEventListener('workspace-chats', update)
++}
++
++function WorkspaceChats() {
++  const chats = useSyncExternalStore(watchChats, window.dataagent.openChats)
++  return (
++    <>
++      <h4>已打开的对话 · {chats.length}</h4>
++      {chats.map((chat) => (
++        <button
++          key={chat.id}
++          className="link-item"
++          onClick={() => guard(() => window.dataagent.resume(chat.id))}
++        >
++          <b className="ellipsis">{chat.name}</b>
++          <span>
++            {[
++              chat.provider,
++              chat.created &&
++                new Date(chat.created).toLocaleTimeString('zh-CN', {
++                  hour: '2-digit',
++                  minute: '2-digit'
++                })
++            ]
++              .filter(Boolean)
++              .join(' · ')}
++          </span>
++        </button>
++      ))}
++      {!chats.length && (
++        <button className="text-btn" onClick={() => guard(() => window.dataagent.openChat())}>
++          新建对话
++        </button>
++      )}
++      <h4>分析与预览</h4>
++    </>
++  )
++}
++
+ function AssetRow({ a }) {
+   const hosted = useData().orca
+   const current = useAppStore(activeId)
+@@ -76,7 +118,7 @@
+           <IconButton
+             className="on-hover"
+             icon={AtSign}
+-            label={(hosted ? '复制引用 · ' : '引用') + a.name}
++            label={(hosted ? '引用到对话 · ' : '引用') + a.name}
+             onClick={() => reference(a.id)}
+           />
+         )}
+@@ -195,7 +237,7 @@
+         })}
+         <div className="asset-tip">
+           <AtSign size={13} />
+-          {d.orca ? '复制资料引用后粘贴到 Orca 对话' : '输入 @ 或拖到对话中引用'}
++          {d.orca ? '在对话里输入 @ 引用项目资料' : '输入 @ 或拖到对话中引用'}
+         </div>
+       </div>
+     </>
+@@ -391,6 +433,7 @@
+             )}
+             {mode === 'activity' && (
+               <div className="details-view scroll">
++                <WorkspaceChats />
+                 {d.previews.map((x) => (
+                   <button
+                     key={x.id}
+--- a/workbench/src/dialogs/ImportDialog.jsx
++++ b/workbench/src/dialogs/ImportDialog.jsx
+@@ -241,7 +241,7 @@
+     warn('')
+     try {
+       let choice = {}
+-      const native = bind === 'select' && d.orca
++      const native = bind === 'select' && d.orca && !window.dataagent?.chooseRegistry
+       if (bind === 'select' && !native) {
+         choice = await window.dataagent.chooseRegistry(project)
+         if (!choice || project !== get().data.id) return
+--- a/workbench/src/views/AssetPage.jsx
++++ b/workbench/src/views/AssetPage.jsx
+@@ -55,11 +55,11 @@
+         )}
+         <IconButton
+           icon={AtSign}
+-          label={hosted ? '复制引用' : '引用资料'}
++          label={hosted ? '引用到对话' : '引用资料'}
+           hint
+           onClick={() => reference(a.id)}
+         >
+-          {hosted && <span>复制引用</span>}
++          {hosted && <span>引用到对话</span>}
+         </IconButton>
+         {!hosted && (
+           <button className="primary small" onClick={() => guard(() => newTask([a.id]))}>
+--- a/workbench/src/views/Records.jsx
++++ b/workbench/src/views/Records.jsx
+@@ -236,7 +236,7 @@
+           打开{a.type === 'report' ? '成果' : a.type === 'doc' ? '原文' : '资料'}
+         </button>
+         <button className="primary" onClick={() => reference(a.id)}>
+-          {d.orca && !live ? '复制引用' : '@ 引用'}
++          {d.orca && !live ? '引用到对话' : '@ 引用'}
+         </button>
+       </div>
+       <ReadingRules asset={a} />
+--- a/workbench/src/views/Graph.jsx
++++ b/workbench/src/views/Graph.jsx
+@@ -84,7 +84,7 @@
+ 
+ export const assetMenu = (a) => [
+   ['打开资料', ExternalLink, () => openTab(a.id)],
+-  [get().data?.orca ? '复制引用' : '在对话中引用', AtSign, () => reference(a.id)],
++  [get().data?.orca ? '引用到对话' : '在对话中引用', AtSign, () => reference(a.id)],
+   !get().data?.orca && ['新对话分析', MessageSquare, () => newTask([a.id])],
+   ['查看详情', PanelRight, () => side('details', { id: a.id })],
+   a.type === 'table' && ['建立关联', Link2, () => modal('relation', { a: a.id })],
+@@ -254,7 +254,7 @@
+       if (!e.target.closest('button')) inspect(key)
+       return
+     }
+-    if (e.button !== 0 || e.target.closest('button,[data-edge]') || !view) return
++    if (e.button !== 0 || e.target.closest('button,[data-edge],[data-edge-label]') || !view) return
+     e.stopPropagation()
+     e.currentTarget.setPointerCapture(e.pointerId)
+     drag.current = { key, x: e.clientX, y: e.clientY, origin: key ? positionsById[key] : view }
+@@ -374,45 +374,55 @@
+               style={{ transform: `translate(${view.x}px,${view.y}px) scale(${view.scale})` }}
+             >
+               <svg className="graph-wires" width="1" height="1">
+-                {edges.map(({ edge: l, curve, x1, x2, y1, y2, anchor, label, width }) => {
+-                  return (
+-                    <g
+-                      key={l.id}
+-                      className={
+-                        'wire ' +
+-                        (l.report ? 'derived' : !l.valid ? 'candidate' : '') +
+-                        (trace?.edge?.id === l.id ? ' highlighted' : '')
+-                      }
+-                      data-edge={l.id}
+-                      role="button"
+-                      tabIndex={0}
+-                      aria-label={label}
+-                      onClick={() => onRelation(l)}
+-                      onKeyDown={(e) => {
+-                        if (e.key === 'Enter') onRelation(l)
+-                      }}
+-                    >
+-                      <title>{label}</title>
+-                      <path d={curve} />
+-                      <circle cx={x1} cy={y1} r="3" />
+-                      <circle cx={x2} cy={y2} r="3" />
+-                      {anchor && (
+-                        <>
+-                          <rect
+-                            x={anchor.x - width / 2}
+-                            y={anchor.y - 13}
+-                            width={width}
+-                            height="26"
+-                            rx="5"
+-                          />
+-                          <text x={anchor.x} y={anchor.y + 4} textAnchor="middle">
+-                            {label}
+-                          </text>
+-                        </>
+-                      )}
+-                    </g>
+-                  )
+-                })}
++                {/* Paint every curve below the edge labels, including paths from later edges. */}
++                {[false, true].map((labels) =>
++                  edges.map(({ edge: l, curve, x1, x2, y1, y2, anchor, label, width }) => {
++                    if (labels && !anchor) return null
++                    return (
++                      <g
++                        key={l.id}
++                        className={
++                          'wire ' +
++                          (l.report ? 'derived' : !l.valid ? 'candidate' : '') +
++                          (trace?.edge?.id === l.id ? ' highlighted' : '')
++                        }
++                        data-edge={labels ? undefined : l.id}
++                        data-edge-label={labels ? l.id : undefined}
++                        role={labels ? undefined : 'button'}
++                        aria-hidden={labels}
++                        tabIndex={labels ? undefined : 0}
++                        aria-label={label}
++                        onClick={() => onRelation(l)}
++                        onKeyDown={(e) => {
++                          if (e.key === 'Enter') onRelation(l)
++                        }}
++                      >
++                        <title>{label}</title>
++                        {!labels && (
++                          <>
++                            <path d={curve} />
++                            <circle cx={x1} cy={y1} r="3" />
++                            <circle cx={x2} cy={y2} r="3" />
++                          </>
++                        )}
++                        {labels && anchor && (
++                          <>
++                            <rect
++                              x={anchor.x - width / 2}
++                              y={anchor.y - 13}
++                              width={width}
++                              height="26"
++                              rx="5"
++                            />
++                            <text x={anchor.x} y={anchor.y + 4} textAnchor="middle">
++                              {label}
++                            </text>
++                          </>
++                        )}
++                      </g>
++                    )
++                  })
++                )}
+               </svg>
+               {items.map((a) => {
+                 const { x, y } = positionsById[a.id]
+--- a/web/duplex.js
++++ b/web/duplex.js
+@@ -57,7 +57,7 @@
+     if (context.state !== 'running') return this.fail('浏览器已暂停声音，请重新点击麦克风。')
+     const url = new URL('/api/' + this.live.path + '/voice', location.href)
+     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+-    const socket = (this.socket = new WebSocket(url))
++    const socket = (this.socket = window.dataagent.voice(url))
+     socket.onopen = () => this.send({ type: 'start', revision: this.config.revision, ...this.options })
+     socket.onmessage = ({ data }) => {
+       if (this.closed) return
